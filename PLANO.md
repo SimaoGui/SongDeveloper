@@ -95,7 +95,7 @@ flowchart LR
 
 O caminho destacado trabalha só com notas, por isso responde rápido e custa apenas a chamada ao Helium. O caminho tracejado é opcional: envia a mix instrumental ao Lyria 4 e guarda o resultado como uma versão nova.
 
-A reprodução usa um motor próprio sobre o Web Audio do navegador, que cuida de tempo e loop e gera os sons. O [smplr](https://npmjs.org/package/smplr), de código aberto, acrescenta sons gravados de piano, teclado elétrico, cordas e baixo como opção.
+A reprodução usa um motor próprio sobre o Web Audio do navegador, que cuida de tempo e loop e gera os sons. Cada instrumento tem vários timbres: parte é calculada ali mesmo, e parte usa gravações do [FluidR3 GM](https://github.com/gleitz/midi-js-soundfonts), que vêm com o programa e tocam sem internet.
 
 Funções que o Helium pode chamar:
 
@@ -161,11 +161,11 @@ O fluxo infinito gerado por IA fica fora do plano. A alternativa aberta do Googl
 
 ## Custos e riscos
 
-Uma sessão de 30 minutos custa cerca de US$ 1,32, ou US$ 0,82 sem o acabamento. Captar notas e tocar instrumentos não custa nada, porque roda no navegador.
+Uma sessão de 30 minutos custa cerca de US$ 1,44, ou US$ 0,94 sem o acabamento. Captar notas e tocar instrumentos não custa nada, porque roda no navegador.
 
 | Item | Preço | Uso estimado na sessão | Custo |
 | --- | --- | --- | --- |
-| [Gemini Helium](https://aistudio.google.com/docs/pricing) | US$ 1,50 por milhão de tokens de entrada e US$ 7,50 de saída | 60 pedidos, com 6.600 tokens de entrada e 500 de saída cada | US$ 0,82 |
+| [Gemini Helium](https://aistudio.google.com/docs/pricing) | US$ 1,50 por milhão de tokens de entrada e US$ 7,50 de saída | 60 pedidos, com 7.900 tokens de entrada e 500 de saída cada | US$ 0,94 |
 | [Lyria 4](https://aistudio.google.com/docs/models/lyria-4) | US$ 0,10 por geração ou edição, sem camada gratuita | 5 acabamentos | US$ 0,50 |
 
 O Helium tem camada gratuita, suficiente para começar os testes. Nela, o Google [pode usar o conteúdo enviado para melhorar seus produtos](https://ai.google.dev/gemini-api/terms).
@@ -178,7 +178,7 @@ O Helium tem camada gratuita, suficiente para começar os testes. Nela, o Google
 | A batida com a boca é confundida | Calibrar com amostras da pessoa ou pedir o ritmo por estilo, como “bateria de disco” |
 | Os instrumentos soam simples demais | Escolher poucos sons bons e usar o Lyria 4 no acabamento |
 | O Lyria 4 muda a melodia ou demora | O Google não informa o tempo nem garante a melodia intacta. Medir na Fase 0 e sempre guardar a versão original |
-| A licença de cada som do smplr não é informada na página dele | Conferir a origem de cada um antes de publicar |
+| As gravações dos instrumentos têm licença CC BY 3.0, que exige crédito | Manter o crédito nos Ajustes e no arquivo que acompanha os sons |
 
 Sobre uso comercial, o Google [não reivindica a propriedade do que é gerado](https://ai.google.dev/gemini-api/terms), mas os termos não falam de música. Uma [pergunta sobre monetização no YouTube](https://discuss.ai.google.dev/t/commercial-use-and-youtube-publishing-rights-for-lyria-3-5-music-generated-via-paid-gemini-api/189157) feita no fórum oficial aparecia sem resposta. Todo áudio do Lyria 4 sai com marca d’água SynthID, e a API só pode ser usada em aplicativos para maiores de 18 anos.
 
@@ -202,5 +202,5 @@ Consultadas em 22 de dezembro de 2026:
 - [Gemini 4 Live: preço e limites](https://straitly.ai/news/gemini-4-live) (terceiro)
 - [Comparativo de detectores de altura no navegador](https://github.com/Marcowich0/OpenStar/issues/5) e [teste com 19 detectores](https://github.com/lars76/pitch-benchmark) (comunidade)
 - [Beatboxing to MIDI](https://github.com/Frozen-In-Flames/beatboxing-to-midi) e [Humbox](https://github.com/llamaboi55/humbox) (código aberto, números declarados pelos autores)
-- [smplr](https://npmjs.org/package/smplr) (código aberto)
+- [MIDI.js Soundfonts](https://github.com/gleitz/midi-js-soundfonts), com o FluidR3 GM (CC BY 3.0)
 - [Instalação do Magenta RealTime](https://magenta.github.io/magenta-realtime/installation.html) (Google)

@@ -6,6 +6,7 @@
 | `packages/listen` | `@songdev/listen` | Gravação vira notas ou batidas. Funções puras sobre `Float32Array`, iguais no navegador e no Node. |
 | `apps/server` | `@songdev/server` | Guarda a música, chama o Gemini Helium e aplica as funções. Só escuta em `127.0.0.1`. |
 | `apps/web` | `@songdev/web` | Tela, microfone, loop e instrumentos. |
+| `tools/timbres` | `@songdev/timbres` | Monta os arquivos de `apps/web/public/timbres`. Só roda à mão. |
 | `tools/phase0` | `@songdev/phase0` | Roteiro de gravações e avaliação da Fase 0. |
 
 ## Regras
@@ -18,3 +19,12 @@
 6. A chave do Gemini fica no `.env` do servidor e nunca chega ao navegador nem aos registros.
 7. Textos da tela em português do Brasil. Código e nomes de funções em inglês.
 8. Importações locais com extensão `.ts`.
+
+## Timbres
+
+- O catálogo é `TIMBRES`, em `packages/core/src/timbres.ts`: `label` para listas, `name` para frases. O primeiro de cada instrumento é o padrão. O identificador de um timbre nunca muda, porque fica gravado nas músicas.
+- `part.timbre` é opcional. Leia sempre por `timbreOf(part)`, que cobre músicas antigas e nomes desconhecidos.
+- Um timbre define o instrumento. `set_instrument` aceita só `timbre`; se vier também um `instrument` diferente, vale o timbre.
+- Toda nota passa por `playNote` e toda batida por `playDrum`, em `apps/web/src/audio/voices.ts`. Enquanto a gravação não chega, ou se ela falha, toca o sintetizador do mesmo instrumento. A exportação espera a gravação.
+- Um timbre novo pede uma linha no catálogo, uma em `VOICES` (ou um kit em `kits.ts`) e, se for gravado, uma em `tools/timbres/src/sources.ts`. O volume de cada um foi medido, para trocar de timbre não mudar a mistura.
+- A tela usa `useTimbre(part)`, que dá o atual, as opções e a troca, e `hearTimbre(partId, timbre)`, que toca uma prévia sem mudar a música.
