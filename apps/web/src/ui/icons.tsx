@@ -43,6 +43,6 @@ export function Icon({ name, filled = false }: { name: IconName; filled?: boolea
 }
 
 /** A onda da voz: a marca do app e o botão Cantar. */
-export function VoiceIcon() {
-  return <svg className="ic" viewBox="0 0 28 20" aria-hidden="true" focusable="false"><path d="M2 11c2.500 0 3-8 6-8s3 14 6 14 3.500-11 6-11 2.500 5 6 5" /></svg>;
+export function VoiceIcon({ wide = false }: { wide?: boolean }) {
+  return <svg className="ic" style={wide ? { width: 30 } : undefined} viewBox="0 0 28 20" aria-hidden="true" focusable="false"><path d="M2 11c2.500 0 3-8 6-8s3 14 6 14 3.500-11 6-11 2.500 5 6 5" /></svg>;
 }

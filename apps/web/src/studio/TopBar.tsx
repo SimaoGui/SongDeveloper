@@ -11,8 +11,8 @@ import { redo, setBars, SongKey, Tempo, undo, useDownload } from "./song-control
 export function TopBar({ busy: singing }: { busy: boolean }) {
   const { song, playing, metronome, canUndo, canRedo } = useStudio();
   const panel = usePanel((s) => s.panel);
-  // Falando ou medindo o atraso, a tela continua a mesma, mas a música não pode mudar.
-  const busy = useVoice((s) => s.step !== "idle") || singing;
+  // A medida do atraso acontece nos Ajustes, e a música não pode tocar por cima dos cliques.
+  const busy = useVoice((s) => s.step === "measuring") || singing;
   const { rendering, download } = useDownload();
   const silent = busy || song.parts.length === 0;
   const name = playing && !singing ? "Pausar" : "Tocar";

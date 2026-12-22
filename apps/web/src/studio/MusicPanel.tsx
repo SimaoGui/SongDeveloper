@@ -8,7 +8,7 @@ import { Switch } from "./Switch.tsx";
 /** Os controles do topo que não cabem nele em telas menores. */
 export function MusicPanel() {
   const { song, metronome, canRedo } = useStudio();
-  const busy = useVoice((s) => s.step !== "idle");
+  const busy = useVoice((s) => s.step === "measuring");
   const { rendering, download } = useDownload();
   const silent = busy || song.parts.length === 0;
   return (

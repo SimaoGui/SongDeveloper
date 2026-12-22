@@ -24,9 +24,9 @@ export function toggleSound(partId: string): void {
 
 // A parte aberta foi apagada, por aqui ou por um pedido.
 useStudio.subscribe(({ selected }) => { if (selected === null && usePanel.getState().panel === "som") closePanel(); });
-// Cantar, falar e conferir ocupam a tela inteira. A medida do atraso acontece dentro dos Ajustes.
+// Cantar ocupa a tela inteira.
 useVoice.subscribe(({ step }, before) => {
-  if (step === before.step || step === "idle" || step === "measuring" || step === "sending") return;
+  if (step === before.step || step !== "opening-song") return;
   pickLaneNote(null);
   closePanel();
 });

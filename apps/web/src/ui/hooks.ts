@@ -21,7 +21,7 @@ export function useFocusHandoff(ref: RefObject<HTMLElement | null>, next: () => 
     const element = ref.current;
     return () => {
       // Só depois da troca de tela dá para saber quem ficou nela.
-      if (element?.contains(document.activeElement)) queueMicrotask(() => latest.current()?.focus({ preventScroll: true }));
+      if (element?.contains(document.activeElement)) queueMicrotask(() => { if (!element!.isConnected) latest.current()?.focus({ preventScroll: true }); });
     };
   }, [ref]);
 }

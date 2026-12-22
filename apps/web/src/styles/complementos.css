@@ -28,10 +28,18 @@ body { margin: 0; }
 .conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .conferir-topo .conferir-passou p { font-size: 14px; }
 .nota-barra > p + .bt { margin-left: auto; }
-.sd .mais summary { display: inline-flex; align-items: center; min-height: 36px; font-size: 14px; font-weight: 550; color: var(--calmo); cursor: pointer; }
-.sd .mais summary:hover { color: var(--tinta); }
-.sd .mais[open] summary { color: var(--tinta); }
-.sd .ajustes-canto .chave { font-size: 14px; max-width: 280px; }
+.titulo-e-mais { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 8px; }
+.sd .titulo-e-mais h3 { margin: 0; }
+.sd .mais, .sd .chave.curta { position: relative; font-size: 14px; color: var(--calmo); }
+.sd .mais { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--linha-forte); }
+.sd .mais:hover, .sd .mais[aria-expanded="true"], .sd .chave.curta:hover { color: var(--tinta); }
+/* A linha continua baixa, mas o dedo tem 44 px. */
+.sd :is(.mais, .chave.curta)::after { content: ""; position: absolute; inset: -12px -8px; }
+.sd .chave.curta { width: auto; min-height: 0; gap: 8px; }
+.sd .chave.curta i { width: 30px; height: 18px; border-radius: 9px; }
+.sd .chave.curta i::after { width: 12px; height: 12px; }
+.sd .chave.curta[aria-checked="true"] i::after { transform: translateX(12px); }
+.tempo:not(:empty) { margin-top: 20px; }
 
 /* ---------- Painéis ---------- */
 .sd .seg.inteiro { display: flex; }
@@ -56,3 +64,8 @@ body { margin: 0; }
 .gravar-atual .aviso { margin: 0 auto; }
 .sd .gravar-atual .chave { width: auto; gap: 12px; margin-left: 8px; font-size: 14px; }
 .gravar-topo { display: flex; align-items: center; gap: 12px; }
+
+@container sd (max-width: 759.98px) {
+  .lado.antes { gap: 0 4px; }
+  .sd .lado.antes .bt { padding: 0 6px !important; }
+}

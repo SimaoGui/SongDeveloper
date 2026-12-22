@@ -107,7 +107,7 @@ async function route(request: IncomingMessage): Promise<{ status?: number; json:
   }
   if (failNext) { failNext = false; return { status: 502, json: { error: "O Helium não respondeu. A música continua como estava." } }; }
   let result: ReturnType<typeof run>;
-  if (url === "POST /api/command") result = run([{ tool: String(data.tool), args: data.args }]);
+  if (url === "POST /api/command") result = run([{ tool: String(data.tool), args: data.args }], data.capture as Capture | undefined);
   else if (url === "POST /api/turn") {
     const turn = TurnRequestSchema.safeParse(data);
     if (!turn.success) return { status: 400, json: { error: turn.error.message } };

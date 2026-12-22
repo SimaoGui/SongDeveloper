@@ -1,5 +1,5 @@
 import { INSTRUMENT_LABELS, INSTRUMENTS, loopBeats, phraseBars, TIMBRES, type InstrumentId, type Part } from "@songdev/core";
-import { TIMBRE_WAVES } from "../audio/timbre-waves.ts";
+import { timbreWave } from "../audio/timbre-waves.ts";
 import { currentEngine } from "../state/audio.ts";
 import { toggleVoice, useHiddenVoices } from "../state/panel.ts";
 import { command, useStudio } from "../state/studio.ts";
@@ -38,7 +38,7 @@ export function SoundPanel({ part }: { part: Part }) {
           {options.map((id) => (
             <li key={id}>
               <button type="button" className="timbre" aria-pressed={timbre === id} onClick={() => void choose(id)}>
-                <svg className="onda-som" viewBox="0 0 64 32" aria-hidden="true"><path d={TIMBRE_WAVES[id]} /></svg><strong>{capital(TIMBRES[id].label)}</strong>{timbre === id && <Icon name="check" />}
+                <svg className="onda-som" viewBox="0 0 64 32" aria-hidden="true"><path d={timbreWave(id)} /></svg><strong>{capital(TIMBRES[id].label)}</strong>{timbre === id && <Icon name="check" />}
               </button>
             </li>
           ))}

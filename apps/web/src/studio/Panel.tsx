@@ -15,15 +15,21 @@ const NAMES = { pedidos: "Pedidos", musica: "Música", ajustes: "Ajustes" };
 export function Panel({ panel }: { panel: PanelName }) {
   const part = useStudio((s) => s.song.parts.find((p) => p.id === s.selected));
   const aside = useRef<HTMLElement>(null), veil = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
   const covers = () => veil.current !== null && getComputedStyle(veil.current).display !== "none";
 
   // O foco entra no painel e, quando ele fecha, volta para quem o abriu.
   useLayoutEffect(() => {
-    const element = aside.current!, opener = document.activeElement;
+    const element = aside.current!;
+    opener.current ??= document.activeElement;
     element.focus({ preventScroll: true });
     return () => {
       if (document.activeElement !== veil.current && !element.contains(document.activeElement)) return;
-      queueMicrotask(() => (opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : document.querySelector<HTMLElement>(".faixa-nome") ?? mainButton())?.focus({ preventScroll: true }));
+      queueMicrotask(() => {
+        const back = opener.current;
+        if (element.isConnected) return;
+        (back instanceof HTMLElement && back !== document.body && back.isConnected ? back : document.querySelector<HTMLElement>(".faixa-nome") ?? mainButton())?.focus({ preventScroll: true });
+      });
     };
   }, []);
   useEffect(() => {

@@ -57,7 +57,7 @@ function LaneNoteBar() {
   if (!draft || !part || !saved) return null;
   const { pitch } = moved(saved, draft.semitones), actions = laneActions(part.id);
   return (
-    <div className="flutua nota-barra" role="group" aria-label="Corrigir a nota" onKeyDown={(e) => { noteKey(e, draft.index, part.notes.length, actions); }}>
+    <div className="flutua nota-barra" style={{ bottom: "calc(100% + 8px)" }} role="group" aria-label="Corrigir a nota" onKeyDown={(e) => { noteKey(e, draft.index, part.notes.length, actions); }}>
       <NoteBar
         pitch={pitch} options={draft.options} only={part.notes.length === 1} actions={actions}
         detail={draft.sungHz ? `você cantou ${noteLabel(midiToPitch(Math.round(hzToMidi(draft.sungHz))))}, ${formatHz(draft.sungHz)} Hz` : capital(part.name)}
@@ -126,11 +126,11 @@ function UsualDock() {
       <TextRequest busy={busy} off={off} />
       <div className="vozes">
         <TalkButton off={off} />
-        <SingButton off={off || busy}>Cantar</SingButton>
+        <SingButton off={off || (busy && step !== "talking")}><VoiceIcon wide />Cantar</SingButton>
       </div>
       <div className="lado">
         <div className="seg modo" role="group" aria-label="O que você vai cantar">
-          {(["melodia", "batida"] as const).map((option) => <Button key={option} off={busy} aria-pressed={mode === option} onClick={() => useSettings.setState({ singMode: option })}>{option === "melodia" ? "Melodia" : "Batida"}</Button>)}
+          {(["melodia", "batida"] as const).map((option) => <Button key={option} off={busy && step !== "talking"} aria-pressed={mode === option} onClick={() => useSettings.setState({ singMode: option })}>{option === "melodia" ? "Melodia" : "Batida"}</Button>)}
         </div>
       </div>
     </Dock>
@@ -138,7 +138,7 @@ function UsualDock() {
 }
 
 const SingButton = ({ off, children }: { off: boolean; children: ReactNode }) => (
-  <Button id="cantar" data-principal className="grande voz" off={off} title="Fica melhor com fone" onClick={once(() => void startSinging())}><VoiceIcon />{children}</Button>
+  <Button id="cantar" data-principal className="grande voz" off={off} title="Fica melhor com fone" onClick={once(() => { if (useVoice.getState().step === "talking") cancelVoice(); void startSinging(); })}>{children}</Button>
 );
 
 function ListenDock() {

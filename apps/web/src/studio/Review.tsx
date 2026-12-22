@@ -1,5 +1,5 @@
 import { hzToMidi, INSTRUMENT_LABELS, noteLabel, pitchToMidi, type InstrumentId, type Note } from "@songdev/core";
-import { useMemo, useRef } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
 import { formatHz, noteName } from "../mic/pitch-text.ts";
 import { useStudio } from "../state/studio.ts";
@@ -55,7 +55,7 @@ export function Review({ take }: { take: SungTake }) {
           )}
       </div>
       <div className="ajustes-canto">
-        {beat ? <><div><Timing fit={fit} busy={busy} title /></div><div /></> : <><Helping fit={fit} busy={busy} /><Versions take={take} busy={busy} /></>}
+        {beat ? <><div><Timing fit={fit} busy={busy} /></div><div /></> : <><Helping fit={fit} busy={busy} /><Versions take={take} busy={busy} /></>}
         {request ? <div /> : (
           <div>
             <h3 id="tocar-com">Tocar com</h3>
@@ -153,28 +153,32 @@ function BeatStaff({ take: { capture: { hits }, struck, fit } }: { take: SungTak
 interface FitProps { fit: SungTake["fit"]; busy: boolean }
 
 function Helping({ fit, busy }: FitProps) {
+  const [timing, setTiming] = useState(false);
+  const panel = useId();
   return (
     <div>
-      <h3>Ajuda na afinação</h3>
+      <div className="titulo-e-mais"><h3>Ajuda na afinação</h3><button type="button" className="mais" aria-expanded={timing} aria-controls={panel} onClick={() => setTiming(!timing)}>Ajustar o tempo</button></div>
       <div className="seg" role="group" aria-label="Ajuda na afinação">
         {Object.entries(HELP).map(([help, { name }]) => <Button key={help} off={busy} aria-pressed={fit.help === help} onClick={() => setHelp(help as Help)}>{name}</Button>)}
       </div>
       <p>{HELP[fit.help].tip}</p>
-      <details className="mais"><summary>Ajuste ao tempo</summary><Timing fit={fit} busy={busy} /></details>
+      <div id={panel} className="tempo">{timing && <Timing fit={fit} busy={busy} />}</div>
     </div>
   );
 }
 
-function Timing({ fit, busy, title = false }: FitProps & { title?: boolean }) {
+function Timing({ fit, busy }: FitProps) {
   const now = FIRMNESS.reduce((a, b) => (Math.abs(b.value - fit.strength) < Math.abs(a.value - fit.strength) ? b : a));
   return (
     <>
-      {title && <h3>Ajuste ao tempo</h3>}
+      <div className="titulo-e-mais">
+        <h3>Ajuste ao tempo</h3>
+        <Button className="chave curta" role="switch" off={busy} aria-checked={fit.fromFirst} title="Leva o primeiro som para o começo do loop" onClick={() => startOnOne(!fit.fromFirst)}><span>Começar no tempo 1</span><i aria-hidden="true" /></Button>
+      </div>
       <div className="seg" role="group" aria-label="Ajuste ao tempo">
         {FIRMNESS.map(({ name, value }) => <Button key={name} off={busy} aria-pressed={value === now.value} onClick={() => setStrength(value)}>{name}</Button>)}
       </div>
       <p>{now.tip}</p>
-      <Button className="chave" role="switch" off={busy} aria-checked={fit.fromFirst} onClick={() => startOnOne(!fit.fromFirst)}><span>Começar no tempo 1</span><i aria-hidden="true" /></Button>
     </>
   );
 }
