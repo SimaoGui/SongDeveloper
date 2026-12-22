@@ -22,15 +22,15 @@ export function ConfirmDialog() {
     question?.answer(ok);
   };
   return (
-    <dialog ref={dialog} className="ajustes confirmar" role="alertdialog" aria-labelledby="confirmar-texto" onCancel={(e) => { e.preventDefault(); reply(false); }}>
+    <dialog ref={dialog} className="pergunta" role="alertdialog" aria-labelledby="pergunta-texto" onCancel={(e) => { e.preventDefault(); reply(false); }}>
       {question && (
-        <div className="ajustes-corpo">
-          <p id="confirmar-texto">{question.text}</p>
-          <div className="confirmar-acoes">
-            <button type="button" className="botao com-texto" autoFocus onClick={() => reply(false)}>{question.no}</button>
-            <button type="button" className="botao com-texto apagar" onClick={() => reply(true)}>{question.yes}</button>
+        <>
+          <p id="pergunta-texto">{question.text}</p>
+          <div className="botoes">
+            <button type="button" className="bt cheio" autoFocus onClick={() => reply(false)}>{question.no}</button>
+            <button type="button" className="bt preto" onClick={() => reply(true)}>{question.yes}</button>
           </div>
-        </div>
+        </>
       )}
     </dialog>
   );

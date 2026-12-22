@@ -4,8 +4,8 @@ import { create } from "zustand";
 import type { Edits, Fit, Fitted, Heard } from "../mic/analyse.ts";
 import type { Ask } from "./studio.ts";
 
-/** "measuring" é a medida do atraso, em Ajustes: também ocupa o microfone e a música. */
-export type MicStep = "idle" | "opening-speech" | "opening-song" | "talking" | "counting" | "singing" | "analysing" | "measuring";
+/** "analysing" é o canto virando notas, e "sending", a fala a caminho. "measuring" é a medida do atraso, em Ajustes: também ocupa o microfone e a música. */
+export type MicStep = "idle" | "opening-speech" | "opening-song" | "talking" | "counting" | "singing" | "analysing" | "sending" | "measuring";
 
 /** Um canto gravado e já medido, à espera de um nome. */
 export interface SungTake extends Fitted {

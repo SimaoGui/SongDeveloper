@@ -1,13 +1,17 @@
 import type { Sample } from "@songdev/phase0";
-import { useEffect, useRef, type MouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { useSettings } from "../state/settings.ts";
+import { Switch } from "../studio/Switch.tsx";
 import { useFrame } from "../ui/hooks.ts";
-import { Icon } from "../ui/icons.tsx";
+import { Icon, type IconName } from "../ui/icons.tsx";
 import {
   cancelRecording, finishRecording, guideEngine, inputLevel, listenReference, saveRecording, startRecording, stopListening, togglePlayback, useRecorder,
 } from "./recorder.ts";
 import { ReferenceRoll } from "./ReferenceRoll.tsx";
 import { isGuided, totalBeats } from "./script.ts";
+
+/** O botão grande, que muda a cada passo, e os outros ao lado dele. */
+interface Actions { main: { name: string; icon?: IconName; look: "preto" | "voz" | ""; act: () => void; off?: boolean | undefined }; others: { name: string; act: () => void; off?: boolean }[] }
 
 export function SamplePanel({ sample, again }: { sample: Sample; again: boolean }) {
   const { step, recording, playingBack, heard, problem } = useRecorder();
@@ -29,75 +33,72 @@ export function SamplePanel({ sample, again }: { sample: Sample; again: boolean 
     style?.setProperty("--agora", String(guided ? Math.max(0, Math.min(1, beat / totalBeats(sample))) : 0));
     style?.setProperty("--nivel", String(Math.min(1, Math.sqrt(inputLevel.value) * 2.2)));
     if (count.current) {
-      const text = step === "counting" || step === "listening" ? (beat < 0 ? String(Math.min(4, Math.ceil(-beat))) : "") : "";
+      const text = (step === "counting" || step === "listening") && beat < 0 ? String(Math.min(4, Math.ceil(-beat))) : "";
       if (count.current.textContent !== text) count.current.textContent = text;
     }
   });
 
+  const { main: big, others } = actions();
   return (
-    <section className="amostra" ref={panel} data-passo={step} aria-label="Gravação atual">
-      <header>
+    <section className="gravar-atual" ref={panel} data-passo={step} aria-label="Gravação atual">
+      <div className="conferir-topo">
         <h2>{sample.kind === "pedido" ? "Leia em voz alta, do seu jeito" : sample.title}</h2>
-        {guided && <p className="amostra-bpm">{sample.bpm} BPM</p>}
-        {again && <p className="amostra-pronta"><Icon name="check" size={16} />Já gravada</p>}
-      </header>
-
-      {guided && <ReferenceRoll sample={sample} />}
-      {sample.kind === "calibracao" && (
-        <div className="silaba"><strong>{sample.syllable}</strong><p>Faça este som {sample.repetitions} vezes, com um segundo de silêncio entre uma e outra.</p></div>
-      )}
-      {sample.kind === "pedido" && (
-        <div className="frase"><blockquote>{sample.phrase}</blockquote><p>{contextOf(sample)}</p></div>
-      )}
-
-      <div className="amostra-estado" role="status">
-        <strong ref={count} aria-hidden="true" />
-        <span>{
-          step === "counting" ? (sample.kind === "batida" ? "Comece a batida depois do 1" : "Comece a cantar depois do 1")
-          : step === "recording" ? "Gravando"
-          : step === "listening" ? "Ouça a referência"
-          : step === "opening" ? "Abrindo o microfone…"
-          : step === "saving" ? "Salvando…"
-          : step === "review" ? "Ouça como ficou. Se errou, grave de novo."
-          : sample.kind === "melodia" ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. Cante com “da” ou “ta”, uma sílaba por nota.` : sample.kind === "batida" ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. Faça a batida com a boca.` : "Grave quando quiser."
-        }</span>
-        {recordingNow && <span className="nivel" aria-hidden="true"><i /></span>}
+        <span className="quieto num gravar-topo">{again && <span className="gravar-topo"><Icon name="check" />Já gravada</span>}{guided && `${sample.bpm} BPM`}</span>
       </div>
-      {problem && <p className="aviso" role="alert"><span>{problem}</span></p>}
-
-      <div className="amostra-acoes">
-        {recordingNow ? (
-          <>
-            {!guided && <button type="button" ref={main} className="grande cantando" disabled={step !== "recording"} onClick={once(finishRecording)}><Icon name="stop" size={24} /><span><strong>Pronto</strong></span></button>}
-            <button type="button" className="botao com-texto" ref={guided ? main : undefined} onClick={cancelRecording}>Cancelar</button>
-          </>
-        ) : step === "review" || step === "saving" ? (
-          <>
-            <button type="button" ref={main} className="grande principal" disabled={step === "saving"} onClick={once(saveRecording)}><Icon name="check" size={24} /><span><strong>Salvar e seguir</strong></span></button>
-            <button type="button" className="botao com-texto" disabled={step === "saving" || !recording} onClick={togglePlayback}><Icon name={playingBack ? "stop" : "play"} />{playingBack ? "Parar" : "Ouvir a gravação"}</button>
-            {guided && <button type="button" className="botao com-texto" disabled={step === "saving"} onClick={() => void listenReference(sample)}><Icon name="play" />Ouvir a referência</button>}
-            <button type="button" className="botao com-texto" disabled={step === "saving"} onClick={() => void startRecording()}><Icon name="record" />Gravar de novo</button>
-          </>
-        ) : (
-          <>
-            {step === "listening"
-              ? <button type="button" ref={main} className="grande principal" onClick={stopListening}><Icon name="stop" size={24} /><span><strong>Parar</strong></span></button>
-              : listenFirst
-                ? <button type="button" ref={main} className="grande principal" onClick={() => void listenReference(sample)}><Icon name="play" size={24} /><span><strong>Ouvir</strong></span></button>
-                : <button type="button" ref={main} className="grande principal" onClick={once(startRecording)}><Icon name="record" size={24} /><span><strong>Gravar</strong></span></button>}
-            {listenFirst || step === "listening"
-              ? <button type="button" className="botao com-texto" onClick={once(startRecording)}><Icon name="record" />Gravar</button>
-              : guided && <button type="button" className="botao com-texto" onClick={() => void listenReference(sample)}><Icon name="play" />Ouvir de novo</button>}
-            {guided && <label className="marcar"><input type="checkbox" checked={headphones} onChange={(e) => useSettings.setState({ headphones: e.target.checked })} />Estou de fone: tocar cliques enquanto gravo</label>}
-          </>
-        )}
+      {guided ? <div className="rolagem"><ReferenceRoll sample={sample} moving={step === "recording" || step === "listening"} /></div> : <Script sample={sample} />}
+      <p className="gravar-dica" role="status">
+        <strong ref={count} aria-hidden="true" />{hint()}
+        {recordingNow && <span className="onda nivel" aria-hidden="true"><i /><i /><i /><i /><i /></span>}
+      </p>
+      {problem && <div className="aviso" role="alert"><Icon name="warning" /><p>{problem}</p></div>}
+      <div className="gravar-acoes">
+        <button type="button" ref={main} className={`grande ${big.look}`} disabled={big.off} onClick={once(big.act)}>{big.icon && <Icon name={big.icon} filled={big.icon !== "check"} />}{big.name}</button>
+        {others.map(({ name, act, off }) => <button key={name} type="button" className="bt" disabled={off} onClick={once(act)}>{name}</button>)}
+        {guided && step === "ready" && <Switch plain on={headphones} onChange={(on) => useSettings.setState({ headphones: on })}>Estou de fone: tocar cliques enquanto gravo</Switch>}
       </div>
     </section>
   );
+
+  function hint(): string {
+    const sing = sample.kind === "batida" ? "Faça a batida com a boca." : "Cante com “da” ou “ta”, uma sílaba por nota.";
+    switch (step) {
+      case "opening": return "Abrindo o microfone";
+      case "counting": return sample.kind === "batida" ? "Comece a batida depois do 1" : "Comece a cantar depois do 1";
+      case "recording": return guided ? "Gravando. Siga a linha." : "Gravando";
+      case "listening": return "Ouça a referência.";
+      case "saving": return "Salvando";
+      case "review": return "Ouça como ficou. Se errou, grave de novo.";
+      default: return guided ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. ${sing}` : "Grave quando quiser.";
+    }
+  }
+
+  function actions(): Actions {
+    const record = () => void startRecording(), listen = () => void (guided && listenReference(sample)), saving = step === "saving";
+    // A gravação guiada termina sozinha no fim da referência.
+    if (recordingNow) return guided
+      ? { main: { name: "Cancelar", look: "", act: cancelRecording }, others: [] }
+      : { main: { name: "Pronto", icon: "stop", look: "preto", act: () => void finishRecording(), off: step !== "recording" }, others: [{ name: "Cancelar", act: cancelRecording }] };
+    if (step === "review" || saving) return {
+      main: { name: "Salvar e seguir", icon: "check", look: "preto", act: () => void saveRecording(), off: saving },
+      others: [
+        { name: playingBack ? "Parar" : "Ouvir a gravação", act: togglePlayback, off: saving || !recording },
+        ...(guided ? [{ name: "Ouvir a referência", act: listen, off: saving }] : []),
+        { name: "Gravar de novo", act: record, off: saving },
+      ],
+    };
+    if (step === "listening") return { main: { name: "Parar", icon: "stop", look: "preto", act: stopListening }, others: [{ name: "Gravar", act: record }] };
+    if (listenFirst) return { main: { name: "Ouvir", icon: "play", look: "preto", act: listen }, others: [{ name: "Gravar sem ouvir", act: record }] };
+    return { main: { name: "Gravar", icon: "record", look: "voz", act: record }, others: guided ? [{ name: "Ouvir de novo", act: listen }] : [] };
+  }
 }
 
 /** O segundo clique de um clique duplo cairia no botão que acabou de aparecer no lugar. */
-const once = (action: () => Promise<void>) => (event: MouseEvent) => { if (event.detail < 2) void action(); };
+const once = (act: () => void) => (event: MouseEvent) => { if (event.detail < 2) act(); };
+
+function Script({ sample }: { sample: Exclude<Sample, { kind: "melodia" | "batida" }> }): ReactNode {
+  if (sample.kind === "calibracao") return <div className="gravar-falar"><strong className="silaba">{sample.syllable}</strong><p>Faça este som {sample.repetitions} vezes, com um segundo de silêncio entre uma e outra.</p></div>;
+  return <div className="gravar-falar"><strong>{sample.phrase}</strong><p>{contextOf(sample)}</p></div>;
+}
 
 function contextOf({ fixture, capture }: Extract<Sample, { kind: "pedido" }>): string {
   const place = fixture === "vazia" ? "Imagine o loop ainda vazio" : "Imagine teclado, baixo e bateria já tocando";

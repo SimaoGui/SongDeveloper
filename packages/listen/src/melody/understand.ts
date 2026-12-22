@@ -45,21 +45,21 @@ export const TUNING = {
   /** Quantas explicações seguem vivas. */
   beam: 60,
   /** Peso do que a rede aprendeu sobre ritmo e sobre intervalos, e do lugar em que melodias começam. */
-  rhythm: 0.9, melody: 1, start: 0.6,
+  rhythm: 0.9, melody: 0.64, start: 0.26,
   /** Erro de tempo comum, em segundos, e quantas notas esta opinião inicial vale. */
-  timeError: 0.04, timeTrust: 3,
+  timeError: 0.07, timeTrust: 3,
   /** O andamento varia, esperas longas erram mais e o pulso da pessoa escorrega (em segundos por raiz de passo). */
-  tempoDrift: 0.02, waitError: 0.03, beatSlip: 0.012,
+  tempoDrift: 0.018, waitError: 0.03, beatSlip: 0.02,
   /** Quanto o andamento da pessoa costuma diferir do andamento da música. */
-  tempoRange: 0.15,
+  tempoRange: 0.07,
   /** Erros grandes demais para o jeito da pessoa ainda acontecem nesta proporção. */
-  timeAccident: 0.02, pitchAccident: 0.02,
+  timeAccident: 0.0034, pitchAccident: 0.022,
   /** Distância comum entre o pulso da pessoa e os cliques, em segundos, e quanto cada nota pesa nisso. */
-  clickError: 0.2, clickPull: 0.1,
+  clickError: 0.1, clickPull: 0.11,
   /** Erro de altura comum, em semitons. Notas curtas erram mais, e a afinação escorrega de nota em nota. */
-  pitchError: 0.32, pitchTrust: 3, shortNote: 0.1, pitchDrift: 0.12, firstOffset: 0.35,
+  pitchError: 0.47, pitchTrust: 2, shortNote: 0.22, pitchDrift: 0.13, firstOffset: 1.5,
   /** Custo de dizer que um som ouvido não é nota. */
-  fragment: 1, fragmentBase: 4,
+  fragment: 0.83, fragmentBase: 1.2,
   key: 0.6,
   /** Quanto maior, mais dúvida é admitida. Medido para que `sure` bata com a taxa real de acerto. */
   doubt: 2,

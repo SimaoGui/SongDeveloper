@@ -1,5 +1,5 @@
-import { guessKey, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Key } from "@songdev/core";
-import { detectHits, detectNotes, hitsToLoop, notesToLoop, readingToLoop, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type Reading, type Recording } from "@songdev/listen";
+import { guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type VoiceLine } from "@songdev/core";
+import { detectHits, hitsToLoop, notesFromPitch, notesToLoop, readingToLoop, trackPitch, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type PitchFrame, type Reading, type Recording } from "@songdev/listen";
 
 export type SingMode = "melodia" | "batida";
 /** Quanto o app mexe no que foi cantado: só arredonda, leva para o tom ou procura a melodia que a pessoa quis cantar. */
@@ -7,7 +7,14 @@ export const HELPS = ["cantei", "leve", "inteligente"] as const;
 export type Help = (typeof HELPS)[number];
 
 /** O que o detector mediu e as melodias que ele entendeu, antes de encaixar no loop. Mudar o encaixe não exige medir de novo. */
-export interface Heard { mode: SingMode; notes: DetectedNote[]; hits: DetectedHit[]; readings: Reading[] }
+export interface Heard {
+  mode: SingMode;
+  notes: DetectedNote[];
+  hits: DetectedHit[];
+  readings: Reading[];
+  /** O caminho da voz em cada nota: segundos desde o começo dela e altura em semitons. */
+  curves: [seconds: number, midi: number][][];
+}
 
 /** Onde a gravação cai na música. */
 export interface Placing {
@@ -42,7 +49,12 @@ export interface NoteMark {
   options: string[];
 }
 /** O canto encaixado no loop. `marks` acompanha as notas de `capture`. */
-export interface Fitted { capture: Capture; marks: readonly NoteMark[] }
+export interface Fitted {
+  capture: Capture;
+  marks: readonly NoteMark[];
+  /** Batidas no ponto em que a pessoa bateu, antes do ajuste ao tempo. */
+  struck: readonly Hit[];
+}
 
 const GRID = 0.25;
 /** Abaixo desta chance a nota aparece como dúvida. Nas gravações de teste, metade delas estava mesmo errada. */
@@ -51,9 +63,26 @@ const MAX_OPTIONS = 3;
 
 /** Pesado: roda no Worker, para a música não falhar. Veja listener.ts. */
 export function listen(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile): Heard {
-  if (mode === "batida") return { mode, notes: [], hits: detectHits(recording, profile), readings: [] };
-  const notes = detectNotes(recording);
-  return { mode, notes, hits: [], readings: understandMelody(notes, { ...placing, ...(key ? { key } : {}) }) };
+  if (mode === "batida") return { mode, notes: [], hits: detectHits(recording, profile), readings: [], curves: [] };
+  const frames = trackPitch(recording);
+  const notes = notesFromPitch(recording, frames);
+  return { mode, notes, hits: [], readings: understandMelody(notes, { ...placing, ...(key ? { key } : {}) }), curves: notes.map((note) => curveOf(frames, note)) };
+}
+
+/** Um ponto a cada 30 ms basta para o desenho. */
+const CURVE_EVERY = 3;
+/** Mais longe que isto da nota, em semitons, é erro do detector ou o caminho para outra nota. */
+const CURVE_REACH = 4;
+
+function curveOf(frames: readonly PitchFrame[], { startSec, durationSec, midi }: DetectedNote): [number, number][] {
+  const inside = frames.filter(({ timeSec, hz }) => hz !== null && timeSec >= startSec && timeSec <= startSec + durationSec);
+  const points: [number, number][] = [];
+  for (let i = 0; i < inside.length; i += CURVE_EVERY) {
+    // O detector às vezes salta uma oitava; a nota já foi corrigida, e a linha acompanha.
+    const away = hzToMidi(inside[i]!.hz!) - midi, folded = away - 12 * Math.round(away / 12);
+    if (Math.abs(folded) < CURVE_REACH) points.push([inside[i]!.timeSec - startSec, midi + folded]);
+  }
+  return points;
 }
 
 const sungBeat = (event: { startSec: number }, { bpm, startBeat, fromStart }: Placing): number => {
@@ -95,13 +124,44 @@ export function fitToLoop(heard: Heard, fit: Fit, edits: Edits = new Map()): Fit
     ? readingToLoop(firstPass(reading, (note) => note.step * GRID, loopBeats), numbered, { loopBeats, strength, fromFirst })
     : notesToLoop(firstPass(numbered, ofEvent, loopBeats), options);
   const fitted = notes.map((note) => ({ note, source: note.sungHz! - 1 })).filter(({ source }) => edits.get(source) !== null);
+  const hits = firstPass(heard.hits, ofEvent, loopBeats);
+  const voice = reading ? readVoice(heard, firstPass(reading, (note) => note.step * GRID, loopBeats), fit) : sungVoice(heard, firstPass(heard.notes.map((note, source) => ({ ...note, source })), ofEvent, loopBeats), fit);
   return {
     capture: {
       notes: fitted.map(({ note, source }) => ({ ...note, pitch: edits.get(source) ?? note.pitch, sungHz: heard.notes[source]!.hz })),
-      hits: hitsToLoop(firstPass(heard.hits, ofEvent, loopBeats), options),
+      hits: hitsToLoop(hits, options),
+      ...(voice.length > 0 ? { voice } : {}),
     },
+    struck: hitsToLoop(hits, { ...options, strength: 0 }),
     marks: fitted.map(({ note, source }) => mark(heard, note.pitch, source, edits.get(source) ?? null, reading)),
   };
+}
+
+const wrap = (beat: number, loopBeats: number): number => ((beat % loopBeats) + loopBeats) % loopBeats;
+
+/** Leva as curvas para o loop. `beats` é onde cada nota começa, e `stretch`, quantas batidas dura cada segundo dela. */
+function placeCurves(heard: Heard, notes: readonly { source: number; beat: number; stretch: number }[], loopBeats: number): VoiceLine {
+  return notes.map(({ source, beat, stretch }) => (heard.curves[source] ?? [])
+    .map(([seconds, midi]): [number, number] => [Math.round((wrap(beat, loopBeats) + seconds * stretch) * 1e3) / 1e3, Math.round(midi * 100) / 100])
+    .filter(([at]) => at <= loopBeats)).filter((piece) => piece.length > 1);
+}
+
+/** A voz como ela caiu na música. */
+function sungVoice(heard: Heard, notes: readonly (DetectedNote & { source: number })[], fit: Fit): VoiceLine {
+  const first = fit.fromFirst && notes[0] ? sungBeat(notes[0], fit) : 0;
+  return placeCurves(heard, notes.map((note) => ({ source: note.source, beat: sungBeat(note, fit) - first, stretch: fit.bpm / 60 })), fit.loopBeats);
+}
+
+const MAX_STRETCH = 2;
+/** A voz no pulso que o app entendeu: quem cantou mais devagar que a música vê cada nota ao lado do que cantou. */
+function readVoice(heard: Heard, reading: Reading, { bpm, loopBeats, fromFirst }: Fit): VoiceLine {
+  const first = fromFirst ? reading[0]?.step ?? 0 : 0, usual = bpm / 60;
+  const at = reading.map(({ source, step, late }) => ({ source, beat: (step - first + late) * GRID, seconds: heard.notes[source]!.startSec }));
+  return placeCurves(heard, at.map((note, i) => {
+    const next = at[i + 1];
+    const pace = next && next.seconds > note.seconds ? (next.beat - note.beat) / (next.seconds - note.seconds) : usual;
+    return { ...note, stretch: Math.min(usual * MAX_STRETCH, Math.max(usual / MAX_STRETCH, pace)) };
+  }), loopBeats);
 }
 
 function mark(heard: Heard, chosen: string, source: number, edited: string | null, reading: Reading | undefined): NoteMark {

@@ -12,8 +12,10 @@ interface Saved {
   drumProfile: DrumProfile | null;
   /** Só com fone dá para tocar cliques durante uma gravação de teste: pelas caixas, eles entram no microfone. */
   headphones: boolean;
+  theme: Theme;
 }
-const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, help: "inteligente", drumProfile: null, headphones: false };
+export type Theme = "claro" | "escuro";
+const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, help: "inteligente", drumProfile: null, headphones: false, theme: "claro" };
 export const LATENCY_RANGE = { min: -150, max: 300 } as const;
 
 function load(): Saved {
@@ -25,6 +27,7 @@ function load(): Saved {
       strength: Number.isFinite(saved.strength) ? Math.min(1, Math.max(0, saved.strength!)) : DEFAULTS.strength,
       help: HELPS.find((help) => help === saved.help) ?? DEFAULTS.help,
       headphones: saved.headphones === true,
+      theme: saved.theme === "escuro" ? "escuro" : "claro",
       drumProfile: saved.drumProfile?.version === 1 && Array.isArray(saved.drumProfile.examples) ? saved.drumProfile : null,
     };
   } catch { return DEFAULTS; }

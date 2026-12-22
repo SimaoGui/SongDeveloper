@@ -6,7 +6,7 @@ import { Listener, type WorkerLike } from "../src/mic/listener.ts";
 
 const FIT: Fit = { bpm: 120, loopBeats: 16, startBeat: 0, fromStart: false, strength: 1, help: "cantei", version: 0, key: null, fromFirst: false };
 const sung = (midi: number, startSec: number, durationSec = 0.4): DetectedNote => ({ midi, hz: midiToHz(midi), startSec, durationSec, confidence: 1, level: 0.8 });
-const melody = (...notes: DetectedNote[]): Heard => ({ mode: "melodia", notes, hits: [], readings: [] });
+const melody = (...notes: DetectedNote[]): Heard => ({ mode: "melodia", notes, hits: [], readings: [], curves: [] });
 const pitches = (heard: Heard, fit: Fit, edits?: Map<number, string | null>) => fitToLoop(heard, fit, edits).capture.notes.map((n) => `${n.pitch}@${n.startBeat}`);
 
 describe("canto no loop", () => {
@@ -90,7 +90,7 @@ describe("ajuda na afinação", () => {
     expect(pitches(melody(sung(60.2, 0), sung(64, 1)), { ...FIT, help: "inteligente" })).toEqual(["C4@0", "E4@2"]);
   });
   it("silêncio não vira nota", () => {
-    expect(listen({ samples: new Float32Array(48_000), sampleRate: 48_000 }, "melodia", FIT, null)).toEqual({ mode: "melodia", notes: [], hits: [], readings: [] });
+    expect(listen({ samples: new Float32Array(48_000), sampleRate: 48_000 }, "melodia", FIT, null)).toEqual({ mode: "melodia", notes: [], hits: [], readings: [], curves: [] });
   });
 });
 

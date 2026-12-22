@@ -1,0 +1,37 @@
+import { useRef } from "react";
+import { ask } from "../state/request.ts";
+import { useStudio } from "../state/studio.ts";
+import { Button } from "../ui/Button.tsx";
+import { useFocusHandoff } from "../ui/hooks.ts";
+import { Icon } from "../ui/icons.tsx";
+import { POSTER_BEATS, POSTER_NOTES, POSTER_VOICE, posterAt } from "./poster.ts";
+import { VoiceTrace } from "./Staff.tsx";
+import { across, voicePath } from "./staff.ts";
+
+const EXAMPLES = ["Quero um teclado base tocando assim", "Monta uma bateria de disco pra mim", "Cria uma linha de baixo simples"];
+const VOICE = voicePath(POSTER_VOICE, POSTER_BEATS, posterAt);
+
+/** Primeira vez, ou música sem nenhuma parte. */
+export function Beginning() {
+  const busy = useStudio((s) => s.thinking || s.status !== "ready");
+  const section = useRef<HTMLElement>(null);
+  useFocusHandoff(section);
+  return (
+    <section className="comeco" ref={section}>
+      <div className="comeco-texto">
+        <div>
+          <h1>Cantarole. O resto a gente acerta.</h1>
+          <p>Cante a primeira parte com “da” ou “ta”, uma sílaba por nota. Se sair do tom, o app procura a nota que você quis cantar.</p>
+        </div>
+        <div className="pedir">
+          <h3>Prefere pedir pronto?</h3>
+          <ul>{EXAMPLES.map((text) => <li key={text}><Button off={busy} onClick={() => void ask({ text })}>“{text}”<Icon name="go" /></Button></li>)}</ul>
+        </div>
+      </div>
+      <div className="cartaz" aria-hidden="true"><div className="miolo">
+        <VoiceTrace d={VOICE} />
+        {POSTER_NOTES.map(({ midi, from, beats }) => <i key={from} className="nota" style={{ left: across(from, POSTER_BEATS), width: across(beats, POSTER_BEATS), top: `${posterAt(midi)}%` }} />)}
+      </div></div>
+    </section>
+  );
+}

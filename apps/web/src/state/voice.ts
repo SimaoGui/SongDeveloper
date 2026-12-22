@@ -3,6 +3,7 @@ import { LIVE_FRAME_SIZE, livePitch } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
 import { SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
+import { liveBeat } from "../mic/live.ts";
 import { listener } from "../mic/listener.ts";
 import type { Microphone, Take } from "../mic/microphone.ts";
 import { rms, speechAudio } from "../mic/speech.ts";
@@ -74,7 +75,7 @@ export async function finishTalking(): Promise<void> {
   clearTimeout(current.limit);
   current.stopListening();
   const { mic } = current.take;
-  set({ step: "analysing", locked: false });
+  set({ step: "sending", locked: false });
   const recording = await current.take.finish(current.from, mic.ctx.currentTime + mic.inputLatency + 0.03);
   currentEngine()?.duck("none");
   restMicrophone();
@@ -103,6 +104,7 @@ export async function startSinging(): Promise<void> {
   discardTake();
   dismissNotice();
   voiceTrace.clear();
+  liveBeat.clear();
   set({ step: "opening-song" });
   try {
     const engine = studioEngine();
@@ -137,6 +139,7 @@ function followVoice(mic: Microphone): () => void {
     let heard: { hz: number | null; rms: number };
     try { heard = livePitch(frame, sampleRate); } catch { heard = { hz: null, rms: rms(block.samples) }; }
     voiceTrace.push(position.beat, position.pass, heard.hz, heard.rms);
+    liveBeat.hear(position.beat, position.pass, voiceTrace.level, block.samples, sampleRate);
   });
 }
 

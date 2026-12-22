@@ -1,0 +1,201 @@
+import { hzToMidi, INSTRUMENT_LABELS, noteLabel, pitchToMidi, type InstrumentId, type Note } from "@songdev/core";
+import { useMemo, useRef } from "react";
+import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
+import { formatHz, noteName } from "../mic/pitch-text.ts";
+import { useStudio } from "../state/studio.ts";
+import { deletePicked, extendLoop, listenTo, pickNote, playAs, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
+import { useVoice, type SungTake } from "../state/voice-state.ts";
+import { Button } from "../ui/Button.tsx";
+import { useFocusHandoff } from "../ui/hooks.ts";
+import { Icon } from "../ui/icons.tsx";
+import { bars, capital, count, DRUM_LABELS, shortKey } from "../ui/instruments.ts";
+import { NoteBar } from "./NoteBar.tsx";
+import { NotePicker, type NoteActions } from "./NotePicker.tsx";
+import { StaffLines, StaffNames, VoiceTrace } from "./Staff.tsx";
+import { across, drumStaff, pitchStaff, rangeOf, voicePath } from "./staff.ts";
+
+const actions: NoteActions = { pick: pickNote, shift: shiftPicked, swap: setPicked, remove: deletePicked };
+const HELP: Record<Help, { name: string; tip: string }> = {
+  cantei: { name: "Como cantei", tip: "Só arredonda para a nota mais próxima." },
+  leve: { name: "Leve", tip: "Conserta as que passaram perto." },
+  inteligente: { name: "Inteligente", tip: "Procura a melodia que você quis cantar." },
+};
+const FIRMNESS = [
+  { name: "Solto", value: 0.35, tip: "Deixa quase como você fez." },
+  { name: "Médio", value: 0.75, tip: "Puxa para o tempo sem endurecer." },
+  { name: "Firme", value: 1, tip: "Coloca cada batida bem no tempo." },
+];
+const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "pluck", "synth_lead", "synth_pad", "strings", "bass_electric"];
+
+/** Depois de cantar: conferir, corrigir notas e escolher com que som tocar. */
+export function Review({ take }: { take: SungTake }) {
+  const { request, step, picked } = useVoice();
+  const thinking = useStudio((s) => s.thinking);
+  const section = useRef<HTMLElement>(null);
+  useFocusHandoff(section);
+  const { capture, fit, marks, heard } = take;
+  const beat = heard.mode === "batida", busy = thinking || step !== "idle";
+  const note = picked === null ? undefined : capture.notes[picked], mark = picked === null ? undefined : marks[picked];
+
+  return (
+    <section className="conferir" aria-label="O que você cantou" ref={section}>
+      <div className="conferir-topo">
+        <div><h1>Entendi assim</h1><Summary take={take} /><PastLoop take={take} busy={busy} /></div>
+        <Listen take={take} busy={busy} />
+      </div>
+      <div className="rolagem">{beat ? <BeatStaff take={take} /> : <MelodyStaff take={take} picked={picked} />}</div>
+      <div className="nota-barra">
+        {note && mark
+          ? <NoteBar pitch={note.pitch} detail={`você cantou ${noteLabel(mark.sung)}, ${formatHz(note.sungHz!)} Hz`} options={mark.options} only={capture.notes.length === 1} actions={actions} wordy />
+          : (
+            <>
+              <p className="quieto">{beat ? "Preto é a batida no tempo. Laranja é onde você bateu." : `Laranja é a sua voz, preto é a nota que eu entendi.${marks.some((m) => m.doubtful) ? " Tracejada é a que me deixou em dúvida." : ""} Toque em uma nota para trocar.`}</p>
+              {take.edits.size > 0 && <Button className="bt pequeno" off={busy} onClick={undoCorrections}>Desfazer correções</Button>}
+            </>
+          )}
+      </div>
+      <div className="ajustes-canto">
+        {beat ? <><div><Timing fit={fit} busy={busy} title /></div><div /></> : <><Helping fit={fit} busy={busy} /><Versions take={take} busy={busy} /></>}
+        {request ? <div /> : (
+          <div>
+            <h3 id="tocar-com">Tocar com</h3>
+            <div className="fichas" role="group" aria-labelledby="tocar-com">
+              {(beat ? ["drum_kit" as const] : TONES).map((id) => <Button key={id} off={busy} aria-pressed={take.playAs === id} onClick={() => playAs(id)}>{capital(INSTRUMENT_LABELS[id])}</Button>)}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Summary({ take: { capture, fit, marks, heard } }: { take: SungTake }) {
+  if (heard.mode === "batida") return <p role="status">{count(capture.hits.length, "batida", "batidas")}.</p>;
+  const changed = marks.filter((m) => m.changed).length;
+  return (
+    <p role="status">
+      {count(capture.notes.length, "nota", "notas")}{fit.key && ` em ${shortKey(fit.key)}`}.{" "}
+      <b>{changed > 0 ? `Mudei ${changed} que ${changed === 1 ? "saiu" : "saíram"} do tom.` : fit.help === "cantei" ? "Do jeito que você cantou." : ""}</b>
+    </p>
+  );
+}
+
+/** Cantou mais que o loop: diz o que ficou de fora e oferece um loop em que tudo cabe. */
+function PastLoop({ take, busy }: { take: SungTake; busy: boolean }) {
+  const past = takePastLoop(take);
+  if (!past) return null;
+  return (
+    <div className="conferir-passou">
+      <p role="status">Você cantou mais que {bars(take.fit.loopBeats / 4)}, o tamanho do loop. Só a primeira volta entrou.</p>
+      {past.bars && <Button className="bt cheio pequeno" off={busy} onClick={() => void extendLoop(past.bars!)}>Aumentar o loop para {bars(past.bars)}</Button>}
+    </div>
+  );
+}
+
+function Listen({ take, busy }: { take: SungTake; busy: boolean }) {
+  const playing = useStudio((s) => s.playing);
+  return (
+    <div className="conferir-ouvir">
+      <Button className="bt cheio" off={busy} onClick={() => (playing ? silenceTake() : replayTake())}><Icon name={playing ? "pause" : "play"} />{playing ? "Parar" : "Ouvir"}</Button>
+      <div className="seg" role="group" aria-label="O que ouvir">
+        <Button off={busy} aria-pressed={take.listenTo === "notas"} onClick={() => listenTo("notas")}>Notas</Button>
+        <Button off={busy} aria-pressed={take.listenTo === "voz"} onClick={() => listenTo("voz")}>Minha voz</Button>
+      </div>
+    </div>
+  );
+}
+
+const midiOf = (note: Note): number => pitchToMidi(note.pitch)!;
+
+function MelodyStaff({ take: { capture, fit, marks }, picked }: { take: SungTake; picked: number | null }) {
+  const { notes, voice = [] } = capture, beats = fit.loopBeats;
+  const { rows, row, at } = pitchStaff(rangeOf([...notes.map(midiOf), ...voice.flatMap((piece) => piece.map(([, midi]) => midi))], 2, 18), fit.key);
+  const look = (note: Note, i: number) => {
+    const { changed, doubtful, sung } = marks[i]!;
+    return {
+      style: { left: across(note.startBeat, beats), width: across(note.beats, beats), top: `${at(midiOf(note))}%` },
+      data: { "data-mudou": changed ? "sim" : undefined, "data-duvida": doubtful ? "sim" : undefined } as const,
+      label: [changed && `você cantou ${noteLabel(sung)}`, doubtful && "em dúvida"].filter(Boolean).join(", "),
+      inside: <span className="bloco-nome">{noteName(note.pitch)}{doubtful && "?"}</span>,
+    };
+  };
+  const sang = notes.map((note, i) => ({ note, mark: marks[i]! })).filter(({ mark }) => mark.changed);
+  return (
+    <div className="pauta">
+      <StaffNames rows={rows} />
+      <NotePicker
+        className="grade" noteClass="bloco" style={{ "--sem": `${row}%`, "--compassos": beats / 4 }} label={count(notes.length, "nota", "notas")}
+        notes={notes} picked={picked} actions={actions} look={look}
+        front={sang.map(({ note, mark }) => (
+          <span key={mark.source} className="cantou" aria-hidden="true" style={{ left: `calc(${across(note.startBeat, beats)} + 0.2%)`, top: `${at(Math.min(hzToMidi(note.sungHz!), midiOf(note))) + 5.2}%` }}>
+            <span className="palavra">cantou </span>{noteName(mark.sung)}
+          </span>
+        ))}
+      ><StaffLines rows={rows} /><VoiceTrace d={voicePath(voice, beats, at)} /></NotePicker>
+    </div>
+  );
+}
+
+function BeatStaff({ take: { capture: { hits }, struck, fit } }: { take: SungTake }) {
+  const { rows, at } = drumStaff(hits.map((h) => h.drum)), beats = fit.loopBeats;
+  return (
+    <div className="pauta" style={{ "--nomes": "68px" }}>
+      <StaffNames rows={rows} />
+      <div className="grade" role="img" aria-label={hits.map((h) => DRUM_LABELS[h.drum]).join(", ")} style={{ "--sem": "7%", "--compassos": beats / 4 }}>
+        <StaffLines rows={rows} />
+        {hits.map((h, i) => <i key={i} className="bloco" style={{ left: across(h.startBeat, beats), width: "1.9%", top: `${at(h.drum)}%` }} />)}
+        {struck.map((h, i) => <i key={i} className="real" style={{ left: `calc(${across(h.startBeat, beats)} + 0.75%)`, top: `${at(h.drum)}%` }} />)}
+      </div>
+    </div>
+  );
+}
+
+interface FitProps { fit: SungTake["fit"]; busy: boolean }
+
+function Helping({ fit, busy }: FitProps) {
+  return (
+    <div>
+      <h3>Ajuda na afinação</h3>
+      <div className="seg" role="group" aria-label="Ajuda na afinação">
+        {Object.entries(HELP).map(([help, { name }]) => <Button key={help} off={busy} aria-pressed={fit.help === help} onClick={() => setHelp(help as Help)}>{name}</Button>)}
+      </div>
+      <p>{HELP[fit.help].tip}</p>
+      <details className="mais"><summary>Ajuste ao tempo</summary><Timing fit={fit} busy={busy} /></details>
+    </div>
+  );
+}
+
+function Timing({ fit, busy, title = false }: FitProps & { title?: boolean }) {
+  const now = FIRMNESS.reduce((a, b) => (Math.abs(b.value - fit.strength) < Math.abs(a.value - fit.strength) ? b : a));
+  return (
+    <>
+      {title && <h3>Ajuste ao tempo</h3>}
+      <div className="seg" role="group" aria-label="Ajuste ao tempo">
+        {FIRMNESS.map(({ name, value }) => <Button key={name} off={busy} aria-pressed={value === now.value} onClick={() => setStrength(value)}>{name}</Button>)}
+      </div>
+      <p>{now.tip}</p>
+      <Button className="chave" role="switch" off={busy} aria-checked={fit.fromFirst} onClick={() => startOnOne(!fit.fromFirst)}><span>Começar no tempo 1</span><i aria-hidden="true" /></Button>
+    </>
+  );
+}
+
+/** As outras melodias que o mesmo canto pode ser. */
+function Versions({ take: { heard, fit }, busy }: { take: SungTake; busy: boolean }) {
+  const versions = useMemo(() => heard.readings.map((_, version) => fitToLoop(heard, { ...fit, help: "inteligente", version })), [heard, fit]);
+  if (versions.length < 2) return <div />;
+  const all = versions.flatMap((v) => v.capture.notes.map(midiOf)), low = Math.min(...all), high = Math.max(...all, low + 6);
+  return (
+    <div>
+      <h3>Outras versões</h3>
+      <div className="versoes" role="group" aria-label="Outras versões">
+        {versions.map((version, i) => (
+          <Button key={i} off={busy} aria-pressed={fit.help === "inteligente" && fit.version === i} onClick={() => setHelp("inteligente", i)}>
+            <svg viewBox="0 0 108 30" preserveAspectRatio="none" aria-hidden="true"><path d={sketch(version, fit.loopBeats, low, high)} /></svg><span>{i === 0 ? "Mais provável" : `Versão ${i + 1}`}</span>
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+const sketch = ({ capture }: Fitted, beats: number, low: number, high: number): string =>
+  capture.notes.map((note) => `M${((note.startBeat / beats) * 108).toFixed(1)} ${(27 - ((midiOf(note) - low) / (high - low)) * 24).toFixed(1)}h${((note.beats / beats) * 100).toFixed(1)}`).join("");

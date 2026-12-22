@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { needsKey } from "../state/studio.ts";
-import { cancelVoice, pressTalk, releaseTalk } from "../state/voice.ts";
+import { cancelVoice, finishTalking, pressTalk, releaseTalk } from "../state/voice.ts";
 import { useVoice } from "../state/voice-state.ts";
 
 const TYPES = "input:not([type=range], [type=radio], [type=checkbox]), textarea, [contenteditable]";
@@ -29,6 +29,8 @@ export function useTalkKey(): void {
       if (byKeyboard && !field && target?.closest(PRESSES)) return;
       event.preventDefault();
       if (event.repeat || talking) return;
+      // A fala ficou ligada com um toque curto: o próximo envia.
+      if (useVoice.getState().locked) { void finishTalking(); return; }
       talking = true;
       void pressTalk();
     };

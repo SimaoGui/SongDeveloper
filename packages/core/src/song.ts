@@ -39,6 +39,10 @@ export type Note = z.infer<typeof NoteSchema>;
 export const HitSchema = z.object({ drum: z.enum(DRUMS), startBeat: z.number().min(0), velocity: Velocity.default(0.9) });
 export type Hit = z.infer<typeof HitSchema>;
 
+/** O caminho da voz no loop: trechos contínuos de pares [batida, altura em semitons MIDI]. Serve só para mostrar na tela. */
+export const VoiceSchema = z.array(z.array(z.tuple([z.number().min(0), z.number().min(0).max(127)])).max(4000)).max(MAX_EVENTS_PER_PART);
+export type VoiceLine = z.infer<typeof VoiceSchema>;
+
 export const KeySchema = z.object({ tonic: z.enum(TONICS), mode: z.enum(["major", "minor"]) });
 
 export const PartSchema = z.object({
@@ -59,6 +63,8 @@ export const PartSchema = z.object({
   hits: z.array(HitSchema).max(MAX_EVENTS_PER_PART),
   /** A parte é uma frase deste tamanho, em compassos, repetida. Mudar uma nota muda todas as repetições. */
   repeatBars: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional(),
+  /** Como a pessoa cantou, antes de qualquer ajuste. */
+  voice: VoiceSchema.optional(),
 });
 export type Part = z.infer<typeof PartSchema>;
 

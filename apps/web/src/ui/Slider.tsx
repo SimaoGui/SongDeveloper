@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 
 interface Props {
   label: string;
-  hideLabel?: boolean;
   value: number;
   min: number;
   max: number;
@@ -17,7 +16,7 @@ interface Props {
 /** As setas do teclado geram um evento por toque; esperar um pouco evita encher o histórico. */
 const SETTLE_MS = 250;
 
-export function Slider({ label, hideLabel, value, min, max, step, format, onPreview, onCommit }: Props) {
+export function Slider({ label, value, min, max, step, format, onPreview, onCommit }: Props) {
   const [draft, setDraft] = useState<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const actions = useRef({ onPreview, onCommit, value });
@@ -45,14 +44,14 @@ export function Slider({ label, hideLabel, value, min, max, step, format, onPrev
 
   const shown = draft ?? value;
   return (
-    <label className="controle">
-      <span className={hideLabel ? "oculto" : "controle-nome"}>{label}</span>
+    <label className="regua-som">
+      <span>{label}</span>
       <input
         ref={input} type="range" min={min} max={max} step={step} value={shown} aria-valuetext={format(shown)}
         style={{ "--cheio": `${((shown - min) / (max - min)) * 100}%` }}
         onChange={(e) => { const next = Number(e.target.value); setDraft(next); onPreview?.(next); }}
       />
-      <output className="controle-valor">{format(shown)}</output>
+      <output>{format(shown)}</output>
     </label>
   );
 }

@@ -2,12 +2,12 @@ import type { Command, Pattern, ToolArgs } from "./commands.ts";
 import { guessKey, keyLabel, midiToPitch, noteLabel, pitchToMidi, quantizeBeat } from "./music.ts";
 import {
   BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, loopBeats,
-  type Hit, type Note, type Part, type Song,
+  type Hit, type Note, type Part, type Song, type VoiceLine,
 } from "./song.ts";
 import { TIMBRES, timbreOf } from "./timbres.ts";
 
 /** O que a pessoa acabou de cantar ou bater com a boca, já em batidas do loop. */
-export interface Capture { notes: Note[]; hits: Hit[] }
+export interface Capture { notes: Note[]; hits: Hit[]; voice?: VoiceLine | undefined }
 export interface ApplyContext { capture?: Capture | undefined; newId: () => string }
 export type ApplyResult = { ok: true; song: Song; message: string } | { ok: false; error: string };
 
@@ -47,6 +47,12 @@ export function fitNotes(notes: readonly Note[], total: number): Note[] {
 export function fitHits(hits: readonly Hit[], total: number): Hit[] {
   const fitted = hits.map((h) => ({ ...h, startBeat: round(h.startBeat) })).filter((h) => h.startBeat < total);
   return dedupe(fitted, (h) => h.drum).sort(byStart).slice(0, MAX_EVENTS_PER_PART);
+}
+
+/** A voz mostra o que foi cantado uma vez só, e o que passa do fim do loop não aparece. */
+function fitVoice(voice: VoiceLine | undefined, total: number): VoiceLine | undefined {
+  const fitted = voice?.map((piece) => piece.filter(([beat]) => beat <= total)).filter((piece) => piece.length > 1);
+  return fitted?.length ? fitted : undefined;
 }
 
 /** Repete os eventos até preencher o loop novo. As partes acompanham o loop quando ele cresce. */
@@ -127,7 +133,7 @@ export function applyPattern(notes: readonly Note[], pattern: Pattern, step: num
 
 function resolveEvents(
   args: ToolArgs<"replace_part_events"> | ToolArgs<"add_part">, drums: boolean, ctx: ApplyContext, total: number,
-): Pick<Part, "notes" | "hits" | "source" | "repeatBars"> | string {
+): Pick<Part, "notes" | "hits" | "source" | "repeatBars" | "voice"> | string {
   const captured = args.events_from === "captured";
   if (captured && !ctx.capture) return "não há nada cantado nesta fala para usar";
   const hits = drums ? fitHits((captured ? ctx.capture!.hits : args.hits) ?? [], total) : [];
@@ -144,6 +150,7 @@ function resolveEvents(
     hits: fitHits(repeatPhrase(hits, bars, total), total),
     source: captured ? (drums ? "boca" : "canto") : "escrita",
     repeatBars: repeats ? args.repeat_bars : undefined,
+    voice: captured && !drums ? fitVoice(ctx.capture!.voice, total) : undefined,
   };
 }
 
@@ -198,6 +205,7 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
         notes: fitNotes(repeatEvents(fitNotes(p.notes, total), total, newTotal), newTotal),
         hits: fitHits(repeatEvents(fitHits(p.hits, total), total, newTotal), newTotal),
         repeatBars: p.repeatBars && p.repeatBars * BEATS_PER_BAR < newTotal ? p.repeatBars : undefined,
+        voice: fitVoice(p.voice, newTotal),
       }));
       const crowded = song.parts.find((p) => Math.max(p.notes.length, p.hits.length) * Math.max(1, newTotal / total) > MAX_EVENTS_PER_PART);
       if (crowded) return fail(`${crowded.name} tem notas demais para repetir em ${loop_bars} compassos`);
@@ -285,7 +293,8 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
           if (!a.semitones) return fail("faltou dizer quantos semitons");
           const moved = part.notes.map((n) => shift(n, a.semitones!));
           if (moved.includes(null)) return fail("essa mudança passa do limite de notas");
-          return update({ notes: moved as Note[] }, `${capital(part.name)} ${describeInterval(a.semitones)}.`);
+          // Uma oitava acima, a linha da voz ficaria longe das notas e não diria mais nada.
+          return update({ notes: moved as Note[], voice: undefined }, `${capital(part.name)} ${describeInterval(a.semitones)}.`);
         }
         case "shift_note": {
           const target = index === null ? undefined : part.notes[index];

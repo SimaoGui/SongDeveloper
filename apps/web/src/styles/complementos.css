@@ -1,0 +1,58 @@
+/* O que o app tem e o design não desenhou, com as mesmas cores e medidas. */
+
+html { background: #ffffff; }
+html[data-tema="escuro"] { background: #111215; }
+body { margin: 0; }
+.sd .pular { position: absolute; z-index: 30; left: 16px; top: -80px; padding: 12px 20px; border-radius: 22px; background: var(--tinta); color: var(--fundo); font-weight: 550; text-decoration: none; }
+.sd .pular:focus { top: 14px; }
+.sd :is(.painel, .palco, .gravar-mesa):focus-visible { outline: none; }
+.sd .miudo { font-size: 14px; text-wrap: pretty; }
+.sd .miudo a { color: inherit; text-underline-offset: 3px; }
+
+/* ---------- Indisponível por um instante ---------- */
+.sd :is(.seg, .fichas, .versoes, .proxima, .pedir) button[aria-disabled="true"], .sd .grande.voz[aria-disabled="true"], .sd .chave[aria-disabled="true"] { opacity: 0.5; }
+.sd .grande.preto[aria-disabled="true"] { opacity: 0.5; color: var(--fundo); }
+.sd .grande.voz[aria-disabled="true"] { color: var(--sobre-voz); }
+
+/* ---------- Barra de baixo ---------- */
+/* Segurar o dedo é falar, e não selecionar o texto do botão. */
+.sd .grande { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ultima .onda { height: 14px; }
+.sd .onda.nivel i { animation: none; transform: scaleY(calc(0.18 + min(0.82, var(--nivel, 0) * var(--peso, 1)))); transition: transform 0.06s linear; }
+.onda.nivel i:is(:nth-child(1), :nth-child(5)) { --peso: 0.5; } .onda.nivel i:nth-child(2) { --peso: 1.1; } .onda.nivel i:nth-child(3) { --peso: 1.4; } .onda.nivel i:nth-child(4) { --peso: 0.85; }
+.ultima > span:not(.onda) { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lado.antes { flex-wrap: wrap; }
+.comando .aviso + .aviso { margin-top: -4px; }
+
+/* ---------- Conferência ---------- */
+.conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.conferir-topo .conferir-passou p { font-size: 14px; }
+.nota-barra > p + .bt { margin-left: auto; }
+.sd .mais summary { display: inline-flex; align-items: center; min-height: 36px; font-size: 14px; font-weight: 550; color: var(--calmo); cursor: pointer; }
+.sd .mais summary:hover { color: var(--tinta); }
+.sd .mais[open] summary { color: var(--tinta); }
+.sd .ajustes-canto .chave { font-size: 14px; max-width: 280px; }
+
+/* ---------- Painéis ---------- */
+.sd .seg.inteiro { display: flex; }
+.linha-campo + .chave { min-height: 52px; }
+.parte-acoes { margin-top: 12px; }
+.pedidos p.quieto { font-size: 14px; }
+.painel section > .miudo + .bt { margin-top: 12px; }
+
+/* ---------- Pergunta antes de perder algo ---------- */
+.sd .pergunta { width: min(420px, calc(100% - 32px)); padding: 24px; border: 0; border-radius: 24px; background: var(--fundo); color: var(--tinta); box-shadow: 0 0 0 1px var(--linha), var(--sombra); }
+.sd .pergunta::backdrop { background: rgb(19 20 23 / 0.5); }
+.sd .pergunta .botoes { margin-top: 20px; justify-content: flex-end; }
+
+/* ---------- Gravações de teste ---------- */
+.gravar-atual { grid-auto-rows: auto; }
+.gravar-falar { display: grid; align-content: center; justify-items: start; gap: 20px; border-top: 1px solid var(--linha); border-bottom: 1px solid var(--linha); padding: 24px 0; }
+.gravar-falar strong { font-size: clamp(32px, 4.4cqw, 64px); font-weight: 600; letter-spacing: -0.035em; line-height: 1.05; text-wrap: balance; }
+.gravar-falar .silaba { font-size: clamp(96px, 14cqw, 208px); font-weight: 500; line-height: 0.9; letter-spacing: -0.06em; }
+.gravar-falar p { font-size: 18px; color: var(--calmo); max-width: 44ch; }
+.gravar-dica strong:not(:empty) { font-size: 24px; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.gravar-dica .onda { margin-left: 12px; vertical-align: middle; }
+.gravar-atual .aviso { margin: 0 auto; }
+.sd .gravar-atual .chave { width: auto; gap: 12px; margin-left: 8px; font-size: 14px; }
+.gravar-topo { display: flex; align-items: center; gap: 12px; }

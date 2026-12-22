@@ -24,12 +24,13 @@ describe("gravação", () => {
 });
 
 describe("altura", () => {
-  it("mostra nota, Hz e afinação", () => {
-    expect(readPitch(220)).toMatchObject({ pitch: "A3", cents: 0, tuning: "afinado" });
-    expect(readPitch(226)).toMatchObject({ pitch: "A3", tuning: "agudo" });
-    expect(readPitch(214)).toMatchObject({ pitch: "A3", tuning: "grave" });
-    expect(noteParts("F#4")).toEqual(["Fá", "♯", "4"]);
-    expect(noteParts("G3")).toEqual(["Sol", "", "3"]);
+  it("diz a nota entendida e, quando ela não é a que saiu, as duas", () => {
+    expect(readPitch(220)).toMatchObject({ pitch: "A3", phrase: "Afinada" });
+    expect(readPitch(226)).toMatchObject({ pitch: "A3", phrase: "Um pouco aguda, tudo bem" });
+    expect(readPitch(214)).toMatchObject({ pitch: "A3", phrase: "Um pouco grave, tudo bem" });
+    expect(readPitch(277.18, { tonic: "A", mode: "minor" }).phrase).toMatch(/^Saiu Dó♯, entendi (Dó|Ré)$/);
+    expect(noteParts("F#4")).toEqual(["Fá♯", "4"]);
+    expect(noteParts("G3")).toEqual(["Sol", "3"]);
     expect(formatHz(219.44)).toBe("219,4");
   });
 });

@@ -5,7 +5,7 @@ import { isGuided, nextMissing, referenceSong, syllableSteps, totalBeats } from 
 import { clickDelay } from "../src/mic/clicks.ts";
 import { receive, useStudio } from "../src/state/studio.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
-import { stageRange } from "../src/studio/stage-canvas.ts";
+import { drumStaff, pitchStaff, rangeOf, voicePath } from "../src/studio/staff.ts";
 import { hasKey } from "../src/ui/instruments.ts";
 import { readNumber } from "../src/ui/number.ts";
 import { note, part } from "./songs.ts";
@@ -43,11 +43,31 @@ describe("medida do atraso", () => {
   it("silêncio não é medida", () => { expect(clickDelay(new Float32Array(150_000), 48_000, [0.4, 1, 1.6])).toBeNull(); });
 });
 
-describe("palco", () => {
-  it("abre espaço para uma voz grave sem perder a música", () => {
-    const { low, high } = stageRange({ ...emptySong(), parts: [part("piano", { notes: [note("C5", 0)] })] }, [{ beat: 0, pass: 0, midi: 43.2, level: 1 }], null);
-    expect(low).toBeLessThanOrEqual(41);
-    expect(high).toBeGreaterThanOrEqual(74);
+describe("pauta", () => {
+  it("abre espaço para o que precisa caber, com folga dos dois lados", () => {
+    expect(rangeOf([60, 64.4], 2, 5)).toEqual({ low: 58, high: 67 });
+    const { low, high } = rangeOf([60], 1, 11);
+    expect(high - low + 1).toBe(11);
+    expect(low).toBeLessThan(60);
+    expect(high).toBeGreaterThan(60);
+    expect(rangeOf([], 1, 11).high).toBeGreaterThan(rangeOf([], 1, 11).low);
+  });
+  it("só as notas do tom ganham linha, e a tônica se destaca", () => {
+    const { rows, at } = pitchStaff({ low: 57, high: 69 }, { tonic: "A", mode: "minor" });
+    expect(rows.map((r) => r.label)).toEqual(["Lá4", "Sol4", "Fá4", "Mi4", "Ré4", "Dó4", "Si3", "Lá3"]);
+    expect(rows.filter((r) => r.tonic).map((r) => r.midi)).toEqual([69, 57]);
+    expect(at(69)).toBeLessThan(at(57));
+  });
+  it("com muitas oitavas, sobram só as notas do acorde do tom", () => {
+    const { rows } = pitchStaff({ low: 36, high: 84 }, { tonic: "C", mode: "major" });
+    expect(new Set(rows.map((r) => r.label.replace(/\d/, "")))).toEqual(new Set(["Dó", "Mi", "Sol"]));
+  });
+  it("a batida mostra os três sons de sempre e os outros que apareceram", () => {
+    expect(drumStaff([]).rows.map((r) => r.label)).toEqual(["Chimbal", "Caixa", "Bumbo"]);
+    expect(drumStaff(["clap"]).rows).toHaveLength(4);
+  });
+  it("a linha da voz quebra entre um pedaço e outro", () => {
+    expect(voicePath([[[0, 60], [1, 62]], [[2, 60], [4, 60]]], 4, (midi) => midi)).toBe("M0.0 600.0L250.0 620.0M500.0 600.0L1000.0 600.0");
   });
   it("o tom só vale depois de escolhido ou de haver notas", () => {
     expect(hasKey(emptySong())).toBe(false);

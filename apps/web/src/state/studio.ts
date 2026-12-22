@@ -1,4 +1,4 @@
-import { emptySong, type ActionResult, type BrainKind, type Capture, type Health, type Song, type SongView, type ToolName, type TurnRequest, type TurnResponse } from "@songdev/core";
+import { emptySong, type ActionResult, type BrainKind, type Capture, type Health, type SongView, type ToolName, type TurnRequest, type TurnResponse } from "@songdev/core";
 import { create } from "zustand";
 import { api, errorText } from "../api/client.ts";
 import { currentRoute } from "../app/route.ts";
@@ -26,15 +26,13 @@ interface StudioState extends SongView {
   playing: boolean;
   metronome: boolean;
   waiting: ReadonlySet<string>;
-  /** Partes que acabaram de ganhar notas: a tela mostra as notas pousando na faixa. */
-  landed: ReadonlyMap<string, number>;
   notice: string | null;
   selected: string | null;
 }
 
 export const useStudio = create<StudioState>(() => ({
   song: emptySong(), revision: 0, canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
-  playing: false, metronome: false, waiting: new Set(), landed: new Map(), notice: null, selected: null,
+  playing: false, metronome: false, waiting: new Set(), notice: null, selected: null,
 }));
 const set = useStudio.setState;
 const get = useStudio.getState;
@@ -45,19 +43,14 @@ whenEngineStarts((engine) => {
   engine.subscribe(() => set({ playing: engine.playing, waiting: engine.pending }));
 });
 
-const eventsOf = (song: Song) => new Map(song.parts.map((p) => [p.id, JSON.stringify([p.notes, p.hits])]));
-
 /**
  * O servidor é o dono da música: o que ele devolve substitui o que está na tela.
  * Uma resposta lenta pode chegar depois de outra mais nova; pela revisão ela é reconhecida e deixada de lado.
  */
-export function receive({ song, revision, canUndo, canRedo, unsaved }: SongView, { landing = true } = {}): void {
+export function receive({ song, revision, canUndo, canRedo, unsaved }: SongView): void {
   if (revision < get().revision) return;
-  const before = eventsOf(get().song);
-  const changed = landing ? [...eventsOf(song)].filter(([id, events]) => before.get(id) !== events).map(([id]) => id) : [];
-  const landed = changed.length > 0 ? new Map([...get().landed, ...changed.map((id) => [id, Date.now()] as const)]) : get().landed;
   const selected = song.parts.some((p) => p.id === get().selected) ? get().selected : null;
-  set({ song, revision, canUndo, canRedo, landed, selected, unsaved });
+  set({ song, revision, canUndo, canRedo, selected, unsaved });
   currentEngine()?.setSong(song);
 }
 
@@ -69,7 +62,7 @@ export async function loadStudio(): Promise<void> {
   clearTimeout(retry);
   try {
     const [view, health] = await Promise.all([api.song(), api.health()]);
-    receive(view, { landing: false });
+    receive(view);
     // O aviso de servidor desligado sai sozinho; os outros ficam até a pessoa ler.
     set({ health, ...(get().status === "unreachable" ? { notice: null } : {}), status: "ready" });
   } catch (error) {
@@ -92,11 +85,9 @@ export const needsKey = (): boolean => get().health?.brain === "offline";
 let commands: Promise<unknown> = Promise.resolve();
 /** Botões e controles. Um de cada vez, na ordem em que foram usados. */
 export function command(tool: ToolName, args: Record<string, unknown>): Promise<boolean> {
-  // Corrigir uma nota de cada vez não é chegada de notas novas: a faixa fica parada, e o foco onde está.
-  const landing = !(tool === "edit_notes" && (args.operation === "shift_note" || args.operation === "delete_note"));
   const run = commands.then(async () => {
     try {
-      receive(await api.command(tool, args), { landing });
+      receive(await api.command(tool, args));
       set({ notice: null });
       return true;
     } catch (error) {
