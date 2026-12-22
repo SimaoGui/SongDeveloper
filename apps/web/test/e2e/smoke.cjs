@@ -1,0 +1,165 @@
+/**
+ * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs
+ * Precisa do Playwright instalado, com o Chromium.
+ */
+const { spawn } = require("node:child_process");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
+const { chromium } = require("playwright");
+
+const root = resolve(__dirname, "../..");
+const API_PORT = Number(process.env.SMOKE_API_PORT || 8791);
+const WEB_PORT = Number(process.env.SMOKE_WEB_PORT || 5191);
+const URL = `http://127.0.0.1:${WEB_PORT}/`;
+
+let failures = 0;
+function check(name, ok, detail = "") {
+  if (!ok) failures++;
+  console.log(`${ok ? "ok   " : "FALHA"} ${name}${detail === "" ? "" : ` (${detail})`}`);
+}
+
+/** Troca o microfone por um cantor sintético e deixa medir o som que sai. Roda na página, antes do app. */
+function fakeStudio() {
+  const connect = AudioNode.prototype.connect;
+  const Real = window.AudioContext;
+  window.AudioContext = class extends Real {
+    constructor(options) {
+      super(options);
+      window.studio = this;
+      this.mouth = this.createGain();
+      this.meter = this.createAnalyser();
+      this.meter.fftSize = 32768;
+    }
+  };
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (window.studio && to === window.studio.destination) connect.call(this, window.studio.meter);
+    return connect.call(this, to, ...rest);
+  };
+  navigator.mediaDevices.getUserMedia = async () => {
+    const mic = window.studio.createMediaStreamDestination();
+    connect.call(window.studio.mouth, mic);
+    return mic.stream;
+  };
+  window.sing = (hz, delay, seconds) => {
+    const at = window.studio.currentTime + delay;
+    const gain = window.studio.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.25, at + 0.015);
+    gain.gain.setValueAtTime(0.25, at + seconds * 0.85);
+    gain.gain.linearRampToValueAtTime(0, at + seconds * 0.95);
+    connect.call(gain, window.studio.mouth);
+    for (const [n, level] of [[1, 1], [2, 0.6], [3, 0.4], [4, 0.2]]) {
+      const osc = window.studio.createOscillator();
+      const harmonic = window.studio.createGain();
+      harmonic.gain.value = level / 2;
+      osc.frequency.value = hz * n;
+      connect.call(osc, harmonic);
+      connect.call(harmonic, gain);
+      osc.start(at);
+      osc.stop(at + seconds);
+    }
+  };
+  window.loudness = () => {
+    const wave = new Float32Array(32768);
+    window.studio.meter.getFloatTimeDomainData(wave);
+    return 20 * Math.log10(Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) + 1e-9);
+  };
+}
+
+async function studioTest(page) {
+  await page.goto(URL);
+  await page.waitForSelector(".comeco");
+  check("abre no estado vazio", (await page.locator(".comeco button").count()) === 4);
+
+  for (const [i, text] of ["Monta uma bateria", "Cria um baixo", "Quero um teclado base"].entries()) {
+    await page.fill("#pedido", text);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction((n) => document.querySelectorAll(".faixa").length === n, i + 1);
+  }
+  await page.waitForTimeout(1500);
+  const loud = await page.evaluate(() => window.loudness());
+  check("três partes tocando", loud > -35 && loud < -6, `${loud.toFixed(1)} dB`);
+
+  for (const button of await page.locator('[aria-label^="Silenciar"]').all()) await button.click();
+  await page.waitForTimeout(3500);
+  const quiet = await page.evaluate(() => window.loudness());
+  check("mudo silencia", quiet < -70, `${quiet.toFixed(1)} dB`);
+
+  await page.getByRole("button", { name: "Desfazer" }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Silenciar"][aria-pressed="true"]').length === 2);
+  check("desfazer volta um passo", true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(200);
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  check("cabe em 390 px", width === 390, `${width} px`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+async function singingTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  await page.fill("#pedido", "Quero um teclado base tocando assim");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".esperando");
+  await page.getByRole("button", { name: /^Cantar/ }).click();
+  await page.waitForSelector('.palco[data-passo="singing"]');
+  await page.evaluate(() => { [220, 261.63, 329.63].forEach((hz, i) => window.sing(hz, 0.2 + i * 0.6, 0.55)); });
+  await page.waitForTimeout(1050);
+  const reading = await page.locator(".leitura").innerText();
+  check("nota e Hz ao vivo", /Dó/.test(reading) && /26[12],\d Hz/.test(reading), reading.replace(/\s+/g, " "));
+  await page.waitForTimeout(1300);
+  await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.waitForSelector(".faixa");
+  const { song } = await (await page.request.get(`${URL}api/song`)).json();
+  const pitches = song.parts[0].notes.map((n) => n.pitch).join(" ");
+  check("o canto vira a parte pedida", pitches === "A3 C4 E4", pitches);
+}
+
+async function recordingTest(page) {
+  await page.goto(`${URL}#/gravacoes`);
+  await page.waitForSelector(".amostra");
+  await page.getByRole("button", { name: "Gravar" }).click();
+  await page.waitForSelector('.amostra[data-passo="recording"]');
+  await page.evaluate(() => window.sing(150, 0.1, 0.4));
+  await page.waitForTimeout(900);
+  await page.getByRole("button", { name: "Pronto" }).click();
+  await page.getByRole("button", { name: "Salvar e seguir" }).click();
+  await page.waitForSelector(".roteiro [data-gravada]");
+  const { recorded } = await (await page.request.get(`${URL}api/samples`)).json();
+  check("gravação de teste salva", recorded.length === 1, recorded.join());
+}
+
+async function main() {
+  process.env.PORT = String(API_PORT);
+  const { build, preview } = await import("vite");
+  const outDir = mkdtempSync(join(tmpdir(), "songdev-smoke-"));
+  const api = spawn(process.execPath, ["--import", "tsx", join(__dirname, "fake-api.ts"), String(API_PORT)], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+  let web, browser;
+  try {
+    await new Promise((ready, fail) => { api.stdout.once("data", ready); api.once("exit", () => fail(new Error(`A API de teste não subiu na porta ${API_PORT}.`))); });
+    await build({ root, logLevel: "warn", build: { outDir, emptyOutDir: true } });
+    web = await preview({ root, build: { outDir }, preview: { port: WEB_PORT } });
+    browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(10_000);
+    const problems = [];
+    page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(m.text()); });
+    page.on("pageerror", (e) => problems.push(e.message));
+    await page.addInitScript(fakeStudio);
+    for (const test of [studioTest, singingTest, recordingTest]) await test(page);
+    check("sem erros no console", problems.length === 0, problems.join(" | "));
+  } finally {
+    await browser?.close();
+    await web?.close();
+    api.kill();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+  console.log(failures === 0 ? "Tudo certo." : `${failures} falha(s).`);
+  process.exitCode = failures === 0 ? 0 : 1;
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

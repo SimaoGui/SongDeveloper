@@ -1,0 +1,127 @@
+import { BEATS_PER_BAR, loopBeats, pitchToMidi, type DrumId, type Part, type Song } from "@songdev/core";
+
+/**
+ * Matemática do loop, sem Web Audio.
+ * Cada horário sai de uma âncora (instante, batida, bpm). Nada é somado volta a volta,
+ * então o erro não cresce com o tempo.
+ */
+export interface Tempo { time: number; beat: number; bpm: number }
+export const beatAt = (t: Tempo, time: number): number => t.beat + ((time - t.time) * t.bpm) / 60;
+export const timeAt = (t: Tempo, beat: number): number => t.time + ((beat - t.beat) * 60) / t.bpm;
+
+export interface PartEvent { startBeat: number; beats: number; velocity: number; midi: number | null; drum: DrumId | null }
+export interface LoopContent { beats: number; lanes: ReadonlyMap<string, readonly PartEvent[]> }
+
+export interface ScheduledEvent extends PartEvent { partId: string; time: number; seconds: number }
+export interface Click { time: number; accent: boolean; countIn: boolean }
+export interface Batch { events: ScheduledEvent[]; clicks: Click[] }
+
+/** Onde o loop está. beat é negativo durante a contagem de entrada. */
+export interface Position { beat: number; loopBeats: number; pass: number }
+
+const partEvents = (part: Pick<Part, "notes" | "hits">): PartEvent[] => [
+  ...part.notes.map((n) => ({ startBeat: n.startBeat, beats: n.beats, velocity: n.velocity, midi: pitchToMidi(n.pitch), drum: null })),
+  ...part.hits.map((h) => ({ startBeat: h.startBeat, beats: 0.25, velocity: h.velocity, midi: null, drum: h.drum })),
+].sort((a, b) => a.startBeat - b.startBeat);
+
+export function loopContent(song: Song): LoopContent {
+  const beats = loopBeats(song);
+  return { beats, lanes: new Map(song.parts.map((p) => [p.id, partEvents(p).filter((e) => e.startBeat < beats)])) };
+}
+
+interface Pass { start: number; beats: number; index: number }
+const KEEP = 16;
+
+export class Timeline {
+  /** Mudanças de andamento valem a partir do que ainda não foi agendado; por isso guardamos as anteriores. */
+  #tempos: Tempo[];
+  #passes: Pass[];
+  #content: LoopContent;
+  #next: LoopContent | null = null;
+  #cursor: number;
+
+  constructor(start: Tempo, content: LoopContent) {
+    this.#tempos = [start];
+    this.#content = content;
+    this.#cursor = start.beat;
+    this.#passes = [{ start: 0, beats: content.beats, index: 0 }];
+  }
+
+  get #tempo(): Tempo { return this.#tempos.at(-1)!; }
+  get #pass(): Pass { return this.#passes.at(-1)!; }
+  get hasPending(): boolean { return this.#next !== null; }
+
+  /** As notas novas entram no começo da próxima volta. */
+  queue(content: LoopContent): void { this.#next = content; }
+
+  /** Uma parte apagada para já; não espera a volta acabar. */
+  drop(partIds: readonly string[]): void {
+    if (partIds.length === 0) return;
+    this.#content = { ...this.#content, lanes: new Map([...this.#content.lanes].filter(([id]) => !partIds.includes(id))) };
+  }
+
+  setBpm(bpm: number): void {
+    if (bpm === this.#tempo.bpm) return;
+    const beat = this.#cursor;
+    this.#tempos = [...this.#tempos, { time: timeAt(this.#tempo, beat), beat, bpm }].slice(-KEEP);
+  }
+
+  /**
+   * Agenda tudo que começa antes de `until`. Cada evento sai exatamente uma vez.
+   * O que ficou para trás de `notBefore` (o computador travou) é descartado, em vez de tocar amontoado.
+   */
+  advance(until: number, notBefore = -Infinity): Batch {
+    const batch: Batch = { events: [], clicks: [] };
+    const tempo = this.#tempo;
+    const end = beatAt(tempo, until);
+    while (this.#cursor < end) {
+      const pass = this.#pass;
+      const from = this.#cursor;
+      const passEnd = pass.start + pass.beats;
+      const countIn = from < 0;
+      const to = Math.min(end, countIn ? 0 : passEnd);
+      if (!countIn) {
+        for (const [partId, events] of this.#content.lanes) {
+          for (const event of events) {
+            const beat = pass.start + event.startBeat;
+            if (beat < from || beat >= to) continue;
+            const time = timeAt(tempo, beat);
+            if (time >= notBefore) batch.events.push({ ...event, partId, time, seconds: (event.beats * 60) / tempo.bpm });
+          }
+        }
+      }
+      for (let beat = Math.ceil(from); beat < to; beat++) {
+        const time = timeAt(tempo, beat);
+        if (time >= notBefore) batch.clicks.push({ time, countIn, accent: (((beat - pass.start) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR === 0 });
+      }
+      this.#cursor = to;
+      if (to === passEnd) this.#nextPass(passEnd);
+    }
+    batch.events.sort((a, b) => a.time - b.time);
+    return batch;
+  }
+
+  #nextPass(start: number): void {
+    if (this.#next) { this.#content = this.#next; this.#next = null; }
+    this.#passes = [...this.#passes, { start, beats: this.#content.beats, index: this.#pass.index + 1 }].slice(-KEEP);
+  }
+
+  /** Batida contada desde o começo, sem voltar a zero. */
+  absoluteBeatAt(time: number): number {
+    return beatAt(this.#tempos.findLast((t) => t.time <= time) ?? this.#tempos[0]!, time);
+  }
+
+  /** Instante em que uma batida absoluta soa. */
+  timeOf(absoluteBeat: number): number {
+    return timeAt(this.#tempos.findLast((t) => t.beat <= absoluteBeat) ?? this.#tempos[0]!, absoluteBeat);
+  }
+
+  positionAt(time: number): Position {
+    const beat = this.absoluteBeatAt(time);
+    const pass = this.#passes.findLast((p) => p.start <= beat) ?? this.#passes[0]!;
+    const inside = beat - pass.start;
+    // Entre dois avanços a volta seguinte ainda pode não existir.
+    if (inside < pass.beats) return { beat: inside, loopBeats: pass.beats, pass: pass.index };
+    return { beat: inside % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats) };
+  }
+}

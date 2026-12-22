@@ -1,0 +1,58 @@
+.gravacoes { max-width: 1240px; margin-inline: auto; }
+.gravacoes main { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 28px 44px; padding: 16px 20px 60px; }
+.gravacoes-topo { grid-column: 1 / -1; display: grid; gap: 8px; }
+.gravacoes h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.05; }
+.gravacoes-topo > p { max-width: 62ch; color: var(--texto-calmo); }
+.progresso { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-family: var(--mono); }
+.progresso progress { appearance: none; flex: 1; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--placa-alta); }
+.progresso progress::-webkit-progress-bar { background: var(--placa-alta); }
+.progresso progress::-webkit-progress-value { background: var(--voz); }
+.progresso progress::-moz-progress-bar { background: var(--voz); }
+
+.roteiro { display: grid; align-content: start; gap: 20px; }
+.roteiro h2 { display: flex; justify-content: space-between; font-size: 1.05rem; margin-bottom: 8px; }
+.roteiro h2 span { font-family: var(--mono); font-size: 0.82rem; font-weight: 400; font-stretch: 100%; color: var(--texto-calmo); }
+.roteiro ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 5px; }
+.roteiro button { display: grid; place-items: center; width: 100%; height: 38px; padding: 0; border: 0; border-radius: 5px; background: var(--placa); font-family: var(--mono); font-size: 0.88rem; }
+.roteiro button:hover { background: var(--placa-alta); }
+.roteiro button[data-gravada] { background: none; box-shadow: inset 0 0 0 1px var(--linha-forte); color: var(--voz); }
+.roteiro button[aria-current] { background: var(--texto); color: var(--tinta); }
+
+.amostra { display: grid; align-content: start; gap: 18px; min-width: 0; }
+.amostra > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.amostra h2 { font-size: 1.6rem; line-height: 1.15; }
+.amostra-bpm { font-family: var(--mono); color: var(--texto-calmo); }
+.amostra-pronta { display: inline-flex; align-items: center; gap: 6px; color: var(--voz); font-size: 0.9rem; }
+
+.referencia {
+  position: relative; height: 250px; border-block: 1px solid var(--linha-forte); background-color: var(--palco);
+  background-image: linear-gradient(90deg, var(--linha-forte) 1px, transparent 1px), linear-gradient(90deg, var(--linha) 1px, transparent 1px);
+  background-size: calc(100% / var(--batidas) * 4) 100%, calc(100% / var(--batidas)) 100%;
+}
+.referencia.batida { height: calc(var(--linhas) * 58px); }
+.referencia i { position: absolute; font-style: normal; font-family: var(--mono); color: var(--tinta); white-space: nowrap; }
+.ref-nota { height: 26px; line-height: 26px; padding-left: 6px; margin-top: 4px; border-radius: 3px; background: var(--teclas); border-right: 2px solid var(--palco); overflow: hidden; font-size: 0.85rem; }
+.ref-toque { translate: 1px -50%; padding: 5px; border-radius: 3px; background: var(--bateria); font-size: 0.85rem; line-height: 1; }
+.referencia .agora { inset-block: 0; }
+.amostra[data-passo="recording"] .agora { background: var(--voz); width: 3px; }
+
+.silaba strong { display: block; font-size: clamp(5rem, 14vw, 9rem); line-height: 1; font-stretch: 78%; color: var(--voz); }
+.silaba p, .frase p { color: var(--texto-calmo); max-width: 52ch; margin-top: 10px; }
+.frase blockquote { font-size: clamp(1.9rem, 4.6vw, 3.2rem); line-height: 1.12; font-weight: 600; font-stretch: 85%; text-wrap: balance; }
+
+.amostra-estado { display: flex; align-items: center; gap: 14px; min-height: 56px; font-size: 1.1rem; }
+.amostra-estado strong { font-family: var(--mono); font-weight: 500; font-size: 3.2rem; line-height: 1; color: var(--voz); }
+.amostra-estado strong:empty { display: none; }
+.amostra[data-passo="recording"] .amostra-estado > span:first-of-type { color: var(--voz); font-weight: 600; }
+.nivel { width: 160px; height: 10px; border-radius: 5px; background: var(--placa-alta); overflow: hidden; }
+.nivel i { display: block; height: 100%; width: 100%; transform-origin: left; transform: scaleX(var(--nivel, 0)); background: var(--voz); }
+.amostra-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+@media (max-width: 860px) {
+  .gravacoes main { grid-template-columns: minmax(0, 1fr); padding: 8px 12px 40px; gap: 22px; }
+  .roteiro { order: 3; }
+  .referencia { height: 190px; }
+  .referencia i { font-size: 0.68rem; }
+  .ref-nota { padding-left: 3px; }
+  .ref-toque { padding: 4px 2px; }
+}

@@ -6,6 +6,10 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@fontsource/dm-mono": "^5.3.1",
