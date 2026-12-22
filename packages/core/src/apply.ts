@@ -4,6 +4,7 @@ import {
   BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, loopBeats,
   type Hit, type Note, type Part, type Song,
 } from "./song.ts";
+import { TIMBRES, timbreOf } from "./timbres.ts";
 
 /** O que a pessoa acabou de cantar ou bater com a boca, já em batidas do loop. */
 export interface Capture { notes: Note[]; hits: Hit[] }
@@ -177,10 +178,10 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     const events = resolveEvents(a, drums, ctx, total);
     if (typeof events === "string") return fail(events);
     const part: Part = {
-      id: ctx.newId(), name: a.name, instrument: a.instrument,
+      id: ctx.newId(), name: a.name, instrument: a.instrument, ...(a.timbre && { timbre: a.timbre }),
       volumeDb: -6, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0, ...events,
     };
-    const label = INSTRUMENT_LABELS[a.instrument];
+    const label = a.timbre ? TIMBRES[a.timbre].name : INSTRUMENT_LABELS[a.instrument];
     const kind = plain(a.name).includes(plain(label)) ? "" : ` (${label})`;
     const tuned = followSinging(song, null, a.pattern === "as_is" ? part.notes : fitNotes(ctx.capture?.notes ?? [], total), part.source);
     return done({ ...tuned.song, parts: [...song.parts, part] }, `Adicionei ${a.name}${kind} com ${describeEvents(part)}.${tuned.message}`);
@@ -227,9 +228,10 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     }
 
     case "set_instrument": {
-      const next = command.args.instrument;
+      const { instrument: next, timbre } = command.args;
+      if (!next) return fail("nenhuma mudança informada");
       if ((next === "drum_kit") !== (part.instrument === "drum_kit")) return fail("não dá para trocar entre bateria e instrumento com notas");
-      return update({ instrument: next }, `${capital(part.name)} agora toca com ${INSTRUMENT_LABELS[next]}.`);
+      return update({ instrument: next, timbre }, `${capital(part.name)} agora toca com ${TIMBRES[timbreOf({ instrument: next, timbre })].name}.`);
     }
 
     case "mix_part": {

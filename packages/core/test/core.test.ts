@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   guessKey, isInKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
   applyCommand, applyPattern, commit, emptySong, hzToMidi, isAudible, isSongCommand, midiToPitch, parseCommand, pitchToMidi,
-  quantizeBeat, redo, snapToKey, startHistory, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
+  defaultTimbre, INSTRUMENTS, quantizeBeat, redo, snapToKey, startHistory, TIMBRE_IDS, timbreOf, TIMBRES, timbresOf, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
 } from "../src/index.ts";
 
 let n = 0;
@@ -108,6 +108,52 @@ describe("comandos", () => {
     expect(JSON.stringify(tools)).not.toMatch(/"(const|default|exclusiveMinimum|\$schema)":/);
     const song = tools.find((t) => t.name === "set_song")!.parametersJsonSchema as { properties: { loop_bars: unknown } };
     expect(song.properties.loop_bars).toMatchObject({ enum: [1, 2, 4, 8] });
+  });
+});
+
+describe("timbres", () => {
+  const withPiano = (args: object = {}) => must(emptySong(), "add_part", { name: "Teclado base", instrument: "piano", events_from: "captured", ...args }, sung);
+
+  it("todo instrumento tem de quatro a oito, com nomes que não se repetem", () => {
+    for (const instrument of INSTRUMENTS) {
+      const own = timbresOf(instrument);
+      expect(own.length, instrument).toBeGreaterThanOrEqual(4);
+      expect(own.length, instrument).toBeLessThanOrEqual(8);
+      expect(new Set(own.map((id) => TIMBRES[id].label)).size).toBe(own.length);
+    }
+    expect(new Set(TIMBRE_IDS.map((id) => TIMBRES[id].name)).size).toBe(TIMBRE_IDS.length);
+  });
+  it("músicas antigas, e timbres que não existem ou são de outro instrumento, tocam o padrão", () => {
+    const { song } = withPiano();
+    const [part] = song.parts;
+    const load = (timbre: unknown) => timbreOf(SongSchema.parse({ ...song, parts: [{ ...part, timbre }] }).parts[0]!);
+    expect(SongSchema.parse(JSON.parse(JSON.stringify(song)))).toEqual(song);
+    expect([undefined, "som_que_saiu", 3, null, "violin"].map(load)).toEqual(Array(5).fill(defaultTimbre("piano")));
+    expect(load("bar_piano")).toBe("bar_piano");
+  });
+  it("troca só o timbre, e o timbre vale mais que o instrumento", () => {
+    const { song } = withPiano();
+    const id = song.parts[0]!.id;
+    const change = (args: object) => must(song, "set_instrument", { part_id: id, ...args });
+    expect(change({ timbre: "nylon_guitar" })).toMatchObject({ message: "Teclado base agora toca com violão de nylon.", song: { parts: [{ instrument: "pluck", timbre: "nylon_guitar", notes: song.parts[0]!.notes }] } });
+    expect(change({ instrument: "organ", timbre: "cello" }).song.parts[0]).toMatchObject({ instrument: "strings", timbre: "cello" });
+    const organ = must(change({ timbre: "cello" }).song, "set_instrument", { part_id: id, instrument: "organ" });
+    expect(organ.message).toBe("Teclado base agora toca com órgão de jazz.");
+    expect(organ.song.parts[0]!.timbre).toBeUndefined();
+    expect(run(song, "set_instrument", { part_id: id })).toMatchObject({ ok: false });
+    expect(run(song, "set_instrument", { part_id: id, timbre: "kit_808" })).toMatchObject({ ok: false });
+    expect(parseCommand("set_instrument", { part_id: id, timbre: "banjo" })).toMatchObject({ ok: false });
+  });
+  it("a parte nova já entra com o timbre pedido", () => {
+    expect(withPiano({ timbre: "bar_piano" })).toMatchObject({ message: expect.stringContaining("(piano de bar)"), song: { parts: [{ instrument: "piano", timbre: "bar_piano" }] } });
+    expect(withPiano({ timbre: "violin" }).song.parts[0]).toMatchObject({ instrument: "strings", timbre: "violin" });
+  });
+  it("o Helium recebe todos os timbres, cada um com a sua dica", () => {
+    const tools = toolDeclarations();
+    const schema = (name: string) => tools.find((t) => t.name === name)!.parametersJsonSchema as { required: string[]; properties: { timbre: { enum: string[]; description: string } } };
+    for (const name of ["add_part", "set_instrument"]) expect(schema(name).properties.timbre.enum).toEqual(TIMBRE_IDS);
+    for (const id of TIMBRE_IDS) expect(schema("add_part").properties.timbre.description).toContain(`${id} (${TIMBRES[id].hint})`);
+    expect(schema("set_instrument").required).toEqual(["part_id"]);
   });
 });
 

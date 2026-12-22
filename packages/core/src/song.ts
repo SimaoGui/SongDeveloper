@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pitchToMidi, TONICS } from "./music.ts";
+import { TIMBRE_IDS } from "./timbres.ts";
 
 export const INSTRUMENTS = [
   "piano", "electric_piano", "organ", "pluck", "synth_lead", "synth_pad", "strings",
@@ -44,6 +45,8 @@ export const PartSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(60),
   instrument: z.enum(INSTRUMENTS),
+  /** Qual som do instrumento. Quem lê usa timbreOf: um timbre que não existe mais não pode impedir a música de abrir. */
+  timbre: z.enum(TIMBRE_IDS).optional().catch(undefined),
   source: z.enum(["canto", "boca", "escrita"]),
   volumeDb: z.number().min(-40).max(6),
   muted: z.boolean(),

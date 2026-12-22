@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { BPM_RANGE, DRUMS, HitSchema, INSTRUMENTS, KeySchema, NoteSchema } from "./song.ts";
+import { BPM_RANGE, DRUMS, HitSchema, INSTRUMENTS, KeySchema, NoteSchema, type InstrumentId } from "./song.ts";
+import { TIMBRE_IDS, TIMBRES, timbresOf, type TimbreId } from "./timbres.ts";
 
 /**
  * As funções que o Helium pode chamar. A descrição de cada campo vai para o modelo,
@@ -15,6 +16,9 @@ const stepBeats = z.number().min(0.125).max(4);
 const repeatBars = z.union([z.literal(1), z.literal(2), z.literal(4)]);
 const REPEAT_HELP = "Repeat the phrase to fill the loop. Value: length of the phrase in bars. Use it when the person sang fewer bars than the loop has, unless they want the rest empty.";
 
+/** "piano: grand_piano (acoustic grand), bright_piano (...)". */
+const TIMBRE_HELP = INSTRUMENTS.map((i) => `${i}: ${timbresOf(i).map((id) => `${id} (${TIMBRES[id].hint})`).join(", ")}`).join(". ");
+
 const TOOL_SPECS = {
   add_part: {
     description:
@@ -22,6 +26,7 @@ const TOOL_SPECS = {
     schema: z.object({
       name: z.string().min(1).max(60).describe("Short name in Brazilian Portuguese, e.g. 'teclado base'."),
       instrument: z.enum(INSTRUMENTS),
+      timbre: z.enum(TIMBRE_IDS).optional().describe(`The exact sound. Send it when the request names or suggests one; without it the first of the instrument plays. It must belong to the instrument. ${TIMBRE_HELP}.`),
       events_from: z.enum(["captured", "written"]),
       notes: z.array(NoteSchema.omit({ sungHz: true })).max(256).optional().describe("Only for written melodic parts. Beats from the start of the loop."),
       hits: z.array(HitSchema).max(256).optional().describe(`Only for written drum_kit parts. Drums: ${DRUMS.join(", ")}.`),
@@ -59,8 +64,8 @@ const TOOL_SPECS = {
     }),
   },
   set_instrument: {
-    description: "Change the instrument of a part and keep its notes.",
-    schema: z.object({ part_id: partId, instrument: z.enum(INSTRUMENTS) }),
+    description: "Change the instrument or the timbre of a part and keep its notes. A timbre alone is enough: it already determines the instrument.",
+    schema: z.object({ part_id: partId, instrument: z.enum(INSTRUMENTS).optional(), timbre: z.enum(TIMBRE_IDS).optional().describe("Same ids as in add_part.") }),
   },
   mix_part: {
     description: "Change how a part sounds in the mix. 'A little' is 3 dB. Only send the fields that change.",
@@ -108,7 +113,10 @@ export function parseCommand(tool: string, args: unknown): ParsedCommand {
     const detail = result.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; ");
     return { ok: false, tool, error: detail };
   }
-  return { ok: true, command: { tool, args: result.data } as Command };
+  const data = result.data as { instrument?: InstrumentId; timbre?: TimbreId };
+  // O timbre já diz qual é o instrumento, e vale mais que ele quando os dois discordam.
+  if (data.timbre) data.instrument = TIMBRES[data.timbre].instrument;
+  return { ok: true, command: { tool, args: data } as Command };
 }
 
 /**
