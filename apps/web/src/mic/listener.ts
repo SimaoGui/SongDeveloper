@@ -61,6 +61,9 @@ export class Listener {
     });
   }
 
+  /** A pessoa desistiu: parar a conta deixa o Worker livre para o próximo canto. */
+  cancel(): void { if (this.#waiting.size > 0) { this.#drop(new Cancelled()); this.warm(); } }
+
   /** Encerra o Worker e devolve o erro a quem esperava. O próximo pedido abre outro, se ainda der. */
   #drop(error: Error): void {
     this.#worker?.terminate();
@@ -72,5 +75,6 @@ export class Listener {
 }
 
 class WorkerLost extends Error {}
+export class Cancelled extends Error {}
 
 export const listener = new Listener(() => new Worker(new URL("./listen.worker.ts", import.meta.url), { type: "module" }));

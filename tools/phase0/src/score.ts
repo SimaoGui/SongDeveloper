@@ -282,7 +282,7 @@ function idFor(name: string, song: Song): string {
 }
 
 /** O que se ouve, sem as marcas internas do app: dizer "lá menor" onde já é lá menor muda keySet, mas não a música. */
-const audible = ({ keySet: _keySet, ...song }: Song) => ({ ...song, parts: song.parts.map(({ repeatBars: _repeatBars, ...part }) => part) });
+const audible = ({ keySet: _keySet, keySung: _keySung, ...song }: Song) => ({ ...song, parts: song.parts.map(({ repeatBars: _repeatBars, ...part }) => part) });
 
 /** Como a música soaria depois da chamada, ou null se a chamada não vale. */
 function soundAfter(tool: string, args: unknown, song: Song, capture: Capture | undefined) {

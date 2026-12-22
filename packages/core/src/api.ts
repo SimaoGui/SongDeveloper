@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CaptureKind } from "./commands.ts";
-import { HitSchema, MAX_EVENTS_PER_PART, NoteSchema, VoiceSchema, type Song } from "./song.ts";
+import { HitSchema, KeySchema, MAX_EVENTS_PER_PART, NoteSchema, VoiceSchema, type Song } from "./song.ts";
 
 /** Contrato HTTP entre navegador e servidor. Todas as rotas ficam em /api. */
 
@@ -8,6 +8,8 @@ export const CaptureSchema = z.object({
   notes: z.array(NoteSchema).max(MAX_EVENTS_PER_PART),
   hits: z.array(HitSchema).max(MAX_EVENTS_PER_PART),
   voice: VoiceSchema.optional(),
+  /** O tom em que a tela entendeu o canto. */
+  key: KeySchema.optional(),
 });
 
 /** POST /api/turn: uma fala, com ou sem canto. Precisa de texto ou áudio. */

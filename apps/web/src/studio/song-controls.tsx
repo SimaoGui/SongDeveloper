@@ -1,8 +1,8 @@
-import { BPM_RANGE } from "@songdev/core";
+import { BPM_RANGE, hasKey } from "@songdev/core";
 import { useState } from "react";
 import { command, useStudio } from "../state/studio.ts";
 import { Icon } from "../ui/icons.tsx";
-import { ALL_KEYS, hasKey, shortKey } from "../ui/instruments.ts";
+import { ALL_KEYS, shortKey } from "../ui/instruments.ts";
 import { NumberField } from "../ui/NumberField.tsx";
 import { downloadLoop } from "./download.ts";
 

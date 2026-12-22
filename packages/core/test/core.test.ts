@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  guessKey, isInKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
+  guessKey, hasKey, isInKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
   applyCommand, applyPattern, commit, emptySong, hzToMidi, isAudible, isSongCommand, midiToPitch, parseCommand, pitchToMidi,
   defaultTimbre, INSTRUMENTS, quantizeBeat, redo, snapToKey, startHistory, TIMBRE_IDS, timbreOf, TIMBRES, timbresOf, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
 } from "../src/index.ts";
@@ -268,6 +268,23 @@ describe("tom pelo canto", () => {
     expect(first.song).toMatchObject({ key: { tonic: "E", mode: "major" }, keySet: true });
     expect(first.message).toContain("Mi maior");
     expect(must(first.song, "add_part", part, sing("C4", "E4", "G4", "C4")).song.key.tonic).toBe("E");
+  });
+  it("duas notas não dizem o tom; o canto seguinte diz, contando com elas", () => {
+    const bass = must(emptySong(), "add_part", part, sing("C#2", "G#2", "C#2", "G#2")).song;
+    expect(hasKey(bass)).toBe(false);
+    const { key } = must(bass, "add_part", part, sing("E4", "F#4", "G#4", "B4", "G#4", "F#4", "E4")).song;
+    expect(["C#2", "G#2", "E4", "F#4", "B4"].every((p) => isInKey(pitchToMidi(p)!, key))).toBe(true);
+  });
+  it("vale o tom em que a tela entendeu o canto", () => {
+    const heard: Capture = { ...sing("A3", "C4", "E4", "D4"), key: { tonic: "F", mode: "major" } };
+    expect(must(emptySong(), "add_part", part, heard).song.key).toEqual({ tonic: "F", mode: "major" });
+  });
+  it("sem nenhuma nota, o tom que veio do canto deixa de valer, e o escolhido continua", () => {
+    const sung = must(emptySong(), "add_part", part, sing("F4", "A4", "C5", "Bb4", "G4", "F4")).song;
+    const remove = { part_id: sung.parts[0]!.id };
+    expect(hasKey(must(sung, "remove_part", remove).song)).toBe(false);
+    const chosen = must(sung, "set_song", { key: { tonic: "F", mode: "major" } }).song;
+    expect(must(chosen, "remove_part", remove).song).toMatchObject({ key: { tonic: "F", mode: "major" }, keySet: true });
   });
   it("respeita o tom que a pessoa escolheu", () => {
     const song = must(emptySong(), "set_song", { key: { tonic: "D", mode: "minor" } }).song;

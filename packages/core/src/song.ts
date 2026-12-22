@@ -74,6 +74,8 @@ export const SongSchema = z.object({
   key: KeySchema,
   /** Verdadeiro depois que a pessoa escolheu o tom, ou que o primeiro canto o definiu. */
   keySet: z.boolean().optional(),
+  /** Verdadeiro quando foi o canto que definiu o tom. Ele vale enquanto houver alguma parte com notas. */
+  keySung: z.boolean().optional(),
   loopBars: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]),
   parts: z.array(PartSchema).max(MAX_PARTS),
 });

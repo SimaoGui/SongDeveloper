@@ -132,6 +132,8 @@ export class Timeline {
     const beat = this.absoluteBeatAt(time);
     const pass = this.#passes.findLast((p) => p.start <= beat) ?? this.#passes[0]!;
     const inside = beat - pass.start;
+    // Uma volta tão antiga que já não está guardada: ela tinha o tamanho da primeira que sobrou.
+    if (inside < 0 && beat >= 0) return { beat: ((inside % pass.beats) + pass.beats) % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats) };
     // Entre dois avanços a volta seguinte ainda pode não existir.
     if (inside < pass.beats) return { beat: inside, loopBeats: pass.beats, pass: pass.index };
     return { beat: inside % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats) };

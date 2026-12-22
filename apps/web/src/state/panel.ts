@@ -33,6 +33,13 @@ useVoice.subscribe(({ step }, before) => {
 
 /** Vozes que a pessoa escondeu. Vale só nesta visita. */
 export const useHiddenVoices = create<{ hidden: ReadonlySet<string> }>(() => ({ hidden: new Set() }));
+// Uma parte nova pode ganhar o identificador de uma que saiu, e a voz dela aparece.
+useStudio.subscribe(({ song }, before) => {
+  const { hidden } = useHiddenVoices.getState();
+  if (song === before.song || hidden.size === 0) return;
+  const left = [...hidden].filter((id) => song.parts.some((p) => p.id === id));
+  if (left.length < hidden.size) useHiddenVoices.setState({ hidden: new Set(left) });
+});
 export function toggleVoice(partId: string): void {
   useHiddenVoices.setState(({ hidden }) => {
     const next = new Set(hidden);

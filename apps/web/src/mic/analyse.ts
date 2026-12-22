@@ -1,4 +1,4 @@
-import { guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type VoiceLine } from "@songdev/core";
+import { guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type Note, type VoiceLine } from "@songdev/core";
 import { detectHits, hitsToLoop, notesFromPitch, notesToLoop, readingToLoop, trackPitch, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type PitchFrame, type Reading, type Recording } from "@songdev/listen";
 
 export type SingMode = "melodia" | "batida";
@@ -131,6 +131,7 @@ export function fitToLoop(heard: Heard, fit: Fit, edits: Edits = new Map()): Fit
       notes: fitted.map(({ note, source }) => ({ ...note, pitch: edits.get(source) ?? note.pitch, sungHz: heard.notes[source]!.hz })),
       hits: hitsToLoop(hits, options),
       ...(voice.length > 0 ? { voice } : {}),
+      ...(fit.key && fitted.length > 0 ? { key: fit.key } : {}),
     },
     struck: hitsToLoop(hits, { ...options, strength: 0 }),
     marks: fitted.map(({ note, source }) => mark(heard, note.pitch, source, edits.get(source) ?? null, reading)),
@@ -139,11 +140,16 @@ export function fitToLoop(heard: Heard, fit: Fit, edits: Edits = new Map()): Fit
 
 const wrap = (beat: number, loopBeats: number): number => ((beat % loopBeats) + loopBeats) % loopBeats;
 
-/** Leva as curvas para o loop. `beats` é onde cada nota começa, e `stretch`, quantas batidas dura cada segundo dela. */
+/** Leva as curvas para o loop. `beat` é onde cada nota começa, e `stretch`, quantas batidas dura cada segundo dela. */
 function placeCurves(heard: Heard, notes: readonly { source: number; beat: number; stretch: number }[], loopBeats: number): VoiceLine {
-  return notes.map(({ source, beat, stretch }) => (heard.curves[source] ?? [])
-    .map(([seconds, midi]): [number, number] => [Math.round((wrap(beat, loopBeats) + seconds * stretch) * 1e3) / 1e3, Math.round(midi * 100) / 100])
-    .filter(([at]) => at <= loopBeats)).filter((piece) => piece.length > 1);
+  return notes.map(({ source, beat, stretch }) => {
+    const inside = wrap(beat, loopBeats);
+    // Quem entrou um pouco antes da volta tem a nota no tempo 1, e a linha começa ali com ela.
+    const start = inside > loopBeats - GRID / 2 ? inside - loopBeats : inside;
+    return (heard.curves[source] ?? [])
+      .map(([seconds, midi]): [number, number] => [Math.round((start + seconds * stretch) * 1e3) / 1e3, Math.round(midi * 100) / 100])
+      .filter(([at]) => at >= 0 && at <= loopBeats);
+  }).filter((piece) => piece.length > 1);
 }
 
 /** A voz como ela caiu na música. */
@@ -175,6 +181,6 @@ function mark(heard: Heard, chosen: string, source: number, edited: string | nul
   };
 }
 
-/** Tom que o próprio canto sugere, ou null se há poucas notas diferentes para dizer. */
-export const suggestKey = (heard: Heard, placing: Placing): Key | null =>
-  guessKey(fitToLoop(heard, { ...placing, strength: 1, help: "inteligente", version: 0, key: null, fromFirst: false }).capture.notes);
+/** Tom que o próprio canto sugere, com o que já foi cantado antes, ou null se há poucas notas diferentes para dizer. */
+export const suggestKey = (heard: Heard, placing: Placing, before: readonly Note[] = []): Key | null =>
+  guessKey([...before, ...fitToLoop(heard, { ...placing, strength: 1, help: "inteligente", version: 0, key: null, fromFirst: false }).capture.notes]);

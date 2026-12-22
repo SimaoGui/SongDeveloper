@@ -15,9 +15,10 @@ let modeBefore: SingMode | null = null;
 export async function ask(request: Ask): Promise<boolean> {
   const { take } = useVoice.getState();
   const capture = take && !isEmptyCapture(take.capture) ? take.capture : undefined;
-  const response = await askTurn(request, capture);
+  let used = false;
+  // O canto usado sai do som antes de a parte dele entrar, para não tocar em dobro.
+  const response = await askTurn(request, capture, (received) => { used = capture !== undefined && usedCapture(received); if (used) discardTake(true); });
   if (!response) return false;
-  const used = capture !== undefined && usedCapture(response);
   if (response.needsCapture) {
     modeBefore ??= useSettings.getState().singMode;
     useVoice.setState({ request });
@@ -27,7 +28,6 @@ export async function ask(request: Ask): Promise<boolean> {
     useVoice.setState({ request: null });
     modeBefore = null;
   }
-  if (used) discardTake(true);
   return true;
 }
 

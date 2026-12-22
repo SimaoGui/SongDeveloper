@@ -1,8 +1,7 @@
-import { INSTRUMENT_LABELS, loopBeats, midiToPitch, phraseBars, pitchToMidi, repeatPhrase, type InstrumentId, type Part, type Song } from "@songdev/core";
+import { hasKey, INSTRUMENT_LABELS, loopBeats, midiToPitch, phraseBars, pitchToMidi, repeatPhrase, sungNotes, type InstrumentId, type Part, type Song } from "@songdev/core";
 import type { Recording } from "@songdev/listen";
 import { fitToLoop, pastLoop, suggestKey, type Fit, type Help, type Placing, type SingMode } from "../mic/analyse.ts";
-import { listener } from "../mic/listener.ts";
-import { hasKey } from "../ui/instruments.ts";
+import { Cancelled, listener } from "../mic/listener.ts";
 import { currentEngine } from "./audio.ts";
 import { useSettings } from "./settings.ts";
 import { command, pause, placeCapture, showNotice, useStudio } from "./studio.ts";
@@ -22,9 +21,10 @@ export async function measure(recording: Recording, mode: SingMode, placing: Pla
     const { drumProfile, strength, help } = useSettings.getState();
     const known = hasKey(song) ? song.key : null;
     const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined);
-    const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing), fromFirst: false };
+    const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing, sungNotes(song)), fromFirst: false };
     return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", after: useStudio.getState().log.at(-1)?.id ?? 0, ...fitToLoop(heard, fit) };
   } catch (error) {
+    if (error instanceof Cancelled) return null;
     console.warn("detector", error);
     showNotice(NOT_HEARD);
     return null;
@@ -133,8 +133,7 @@ export async function placeTake(): Promise<void> {
   const same = song.parts.filter((part) => part.instrument === instrument).length;
   const fixed = take.fit.help === "cantei" ? 0 : take.marks.filter((mark) => mark.changed).length;
   const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}) };
-  const placed = await placeCapture(args, capture, `O que eu cantei como ${label}`, fixed === 0 ? "" : ` Acertei ${fixed} que ${fixed === 1 ? "saiu" : "saíram"} do tom.`);
-  if (placed) discardTake(true);
+  await placeCapture(args, capture, `O que eu cantei como ${label}`, fixed === 0 ? "" : ` Acertei ${fixed} que ${fixed === 1 ? "saiu" : "saíram"} do tom.`, () => discardTake(true));
 }
 
 // ---------- Corrigir nota por nota ----------
@@ -175,7 +174,8 @@ export function undoCorrections(): void {
 
 export const takePastLoop = (take: SungTake) => pastLoop(take.heard, take.fit);
 export async function extendLoop(bars: Song["loopBars"]): Promise<void> {
-  if (await command("set_song", { loop_bars: bars })) hearTake();
+  if (!(await command("set_song", { loop_bars: bars }))) return;
+  if (get().take?.listenTo === "voz") replayTake(); else hearTake();
 }
 // O loop pode mudar por qualquer botão enquanto o canto espera um nome; o encaixe acompanha.
 useStudio.subscribe(({ song }, before) => {

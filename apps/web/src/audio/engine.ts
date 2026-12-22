@@ -3,6 +3,7 @@ import { dbToGain, MASTER_LATENCY } from "./effects.ts";
 import { Metronome } from "./metronome.ts";
 import { Mixer, type Mix } from "./mixer.ts";
 import { prepareSounds } from "./prepare.ts";
+import { keepRecorded } from "./recordings.ts";
 import { createTicker, type Ticker } from "./ticker.ts";
 import { loopContent, Timeline, type Position, type ScheduledEvent } from "./timeline.ts";
 import { needOf, needsOf } from "./voices.ts";
@@ -52,6 +53,9 @@ export class Engine {
   #turn = 0;
   /** Timbres experimentados: só o último pedido chega a soar. */
   #attempts = 0;
+  #timbres = new Map<string, TimbreId>();
+  /** Partes que trocaram de timbre e ainda tocam com o de antes, enquanto a gravação do novo não chega. */
+  readonly #holding = new Map<string, { timbre: TimbreId }>();
   /** Cliques pedidos pela pessoa. */
   metronome = false;
   /** Cliques obrigatórios enquanto alguém canta sem bateria para se guiar. */
@@ -109,9 +113,17 @@ export class Engine {
     const song = this.#heard;
     this.#resumeAt %= loopBeats(song);
     this.mixer.sync(this.#with(this.#extra ?? this.#leaving));
+    const timbres = this.#timbres;
+    this.#timbres = new Map(song.parts.map((p) => [p.id, timbreOf(p)]));
+    for (const part of song.parts) {
+      const old = timbres.get(part.id);
+      if (this.#timeline && old && old !== timbreOf(part)) void this.#hold(part, this.#holding.get(part.id)?.timbre ?? old);
+    }
     const before = this.#signatures;
     this.#signatures = new Map(song.parts.map((p) => [p.id, JSON.stringify([p.notes, p.hits, song.loopBars])]));
-    void prepareSounds(needsOf(song.parts, song, this.ctx.sampleRate));
+    const needs = needsOf(song.parts, song, this.ctx.sampleRate);
+    keepRecorded("loop", needs);
+    void prepareSounds(needs);
     if (!this.#timeline) { this.#pending = new Set(); return; }
     this.#timeline.drop([...before.keys()].filter((id) => !this.#signatures.has(id) && id !== this.#leaving?.id));
     this.#timeline.setBpm(song.bpm);
@@ -119,6 +131,14 @@ export class Engine {
     const changed = [...this.#signatures].filter(([id, signature]) => before.get(id) !== signature).map(([id]) => id);
     this.#pending = new Set([...this.#pending, ...changed].filter((id) => this.#signatures.has(id)));
     this.#changed();
+  }
+
+  /** Calcular na hora o som que substitui uma gravação seguraria a tela; o timbre de antes já está pronto. */
+  async #hold(part: Part, old: TimbreId): Promise<void> {
+    const mine = { timbre: old };
+    this.#holding.set(part.id, mine);
+    await Promise.race([prepareSounds(needsOf([part], this.#song, this.ctx.sampleRate)), wait(TRY_PATIENCE_MS)]);
+    if (this.#holding.get(part.id) === mine) this.#holding.delete(part.id);
   }
 
   preview(partId: string, mix: Partial<Mix>): void { this.mixer.preview(partId, mix); }
@@ -211,7 +231,7 @@ export class Engine {
     let until = now + (document.hidden ? HIDDEN_HORIZON : HORIZON);
     if (beat !== Infinity) until = Math.min(until, timeline.timeOf(beat));
     const { events, clicks } = timeline.advance(until, now - LATE_LIMIT);
-    for (const event of events) this.mixer.play(event);
+    for (const event of events) this.mixer.play(event, this.#holding.get(event.partId)?.timbre);
     for (const click of clicks) if (click.countIn || this.metronome || this.guide) this.#metronome.click(click);
     if (timeline.hasPending) return;
     if (this.#leaving) { this.#leaving = null; this.mixer.sync(this.#heard); }

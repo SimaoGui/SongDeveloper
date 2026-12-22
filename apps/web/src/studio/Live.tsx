@@ -1,11 +1,11 @@
-import type { DrumId } from "@songdev/core";
+import { hasKey, type DrumId } from "@songdev/core";
 import { useEffect, useRef, useState } from "react";
 import { liveBeat, liveNotes, liveVoice } from "../mic/live.ts";
 import { formatHz, noteParts, readPitch } from "../mic/pitch-text.ts";
 import { voiceTrace } from "../mic/trace.ts";
 import { useSettings } from "../state/settings.ts";
 import { useStudio } from "../state/studio.ts";
-import { DRUM_LABELS, hasKey } from "../ui/instruments.ts";
+import { DRUM_LABELS } from "../ui/instruments.ts";
 import { StaffLines, StaffNames, VoiceTrace } from "./Staff.tsx";
 import { across, drumStaff, pitchStaff, rangeOf, voicePath, wider, type Range } from "./staff.ts";
 

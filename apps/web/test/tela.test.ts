@@ -1,17 +1,22 @@
-import { emptySong } from "@songdev/core";
+import { emptySong, hasKey } from "@songdev/core";
 import { SAMPLES } from "@songdev/phase0";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isGuided, nextMissing, referenceSong, syllableSteps, totalBeats } from "../src/gravacoes/script.ts";
 import { clickDelay } from "../src/mic/clicks.ts";
 import { LiveBeat, liveNotes, liveVoice } from "../src/mic/live.ts";
-import { optionsFor } from "../src/state/note-edit.ts";
-import { receive, useStudio } from "../src/state/studio.ts";
+import { optionsFor, useNoteEdit } from "../src/state/note-edit.ts";
+import { ask, cancelRequest } from "../src/state/request.ts";
+import { useSettings } from "../src/state/settings.ts";
+import { dismissNotice, receive, useStudio } from "../src/state/studio.ts";
 import { viewOf } from "../src/state/view.ts";
+import { useVoice, type SungTake } from "../src/state/voice-state.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
 import { drumStaff, pitchStaff, rangeOf, voicePath } from "../src/studio/staff.ts";
-import { hasKey } from "../src/ui/instruments.ts";
 import { readNumber } from "../src/ui/number.ts";
 import { note, part } from "./songs.ts";
+
+// Cada teste começa com um servidor novo.
+afterEach(() => useStudio.setState({ revision: 0 }));
 
 describe("roteiro das gravações", () => {
   it("toda referência cabe em compassos inteiros e no loop que a toca", () => {
@@ -72,10 +77,11 @@ describe("pauta", () => {
   it("a linha da voz quebra entre um pedaço e outro", () => {
     expect(voicePath([[[0, 60], [1, 62]], [[2, 60], [4, 60]]], 4, (midi) => midi)).toBe("M0.0 600.0L250.0 620.0M500.0 600.0L1000.0 600.0");
   });
-  it("o tom só vale depois de escolhido ou de haver notas", () => {
+  it("o tom só vale depois de escolhido, de definido pelo canto ou de haver notas escritas nele", () => {
     expect(hasKey(emptySong())).toBe(false);
     expect(hasKey({ ...emptySong(), keySet: true })).toBe(true);
     expect(hasKey({ ...emptySong(), parts: [part("piano", { notes: [note("A3", 0)] })] })).toBe(true);
+    expect(hasKey({ ...emptySong(), parts: [part("piano", { source: "canto", notes: [note("A3", 0)] })] })).toBe(false);
   });
 });
 
@@ -127,6 +133,53 @@ describe("campos e cliques", () => {
     expect(nearestNote(boxes, 38, 30)).toBe(1);
     expect(nearestNote(boxes, 120, 44)).toBeNull();
     expect(nearestNote([], 0, 0)).toBeNull();
+  });
+});
+
+describe("nota em correção", () => {
+  const lane = (...pitches: string[]) => part("piano", { id: "p", notes: pitches.map((pitch) => note(pitch, "C4 E4 G4 B4".split(" ").indexOf(pitch))) });
+  let revision = 100;
+  const show = (...pitches: string[]) => receive({ song: { ...emptySong(), parts: [lane(...pitches)] }, revision: ++revision, canUndo: false, canRedo: false });
+  it("continua sendo ela quando a música muda por fora, e a barra fecha se ela sair", () => {
+    show("E4", "G4", "B4");
+    useNoteEdit.setState({ draft: { id: 1, partId: "p", index: 1, startBeat: 2, pitch: "G4", semitones: 0, sent: 0, sungHz: null, options: [] } });
+    show("C4", "E4", "G4", "B4");
+    expect(useNoteEdit.getState().draft).toMatchObject({ index: 2, pitch: "G4" });
+    show("C4", "E4", "B4");
+    expect(useNoteEdit.getState().draft).toBeNull();
+  });
+});
+
+describe("pedido e canto", () => {
+  const take = (after: number) => ({ after, capture: { notes: [note("A3", 0)], hits: [] } }) as unknown as SungTake;
+  const reply = (body: object, status = 200) => vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(body), { status })));
+  afterEach(() => { vi.unstubAllGlobals(); useVoice.setState({ take: null, request: null }); });
+
+  it("um erro no meio da conferência fica registrado depois do canto, que continua lá", async () => {
+    const mine = take(useStudio.getState().log.at(-1)?.id ?? 0);
+    useVoice.setState({ take: mine });
+    reply({ error: "O Helium não respondeu." }, 502);
+    expect(await ask({ text: "coloca isso como baixo" })).toBe(false);
+    expect(useVoice.getState().take).toBe(mine);
+    const last = useStudio.getState().log.at(-1)!;
+    expect(last).toMatchObject({ say: "O Helium não respondeu.", failed: true });
+    expect(last.id).toBeGreaterThan(mine.after);
+  });
+  it("cancelar o pedido devolve o que a pessoa ia cantar", async () => {
+    useSettings.setState({ singMode: "melodia" });
+    reply({ song: emptySong(), revision: 999, canUndo: false, canRedo: false, actions: [], say: "Mostre a batida.", needsCapture: "beat", brain: "offline", latencyMs: 1 });
+    await ask({ text: "quero uma bateria assim" });
+    expect(useSettings.getState().singMode).toBe("batida");
+    cancelRequest();
+    expect([useSettings.getState().singMode, useVoice.getState().request]).toEqual(["melodia", null]);
+  });
+  it("o aviso de servidor desligado não sai enquanto ele não volta", () => {
+    useStudio.setState({ status: "unreachable", notice: "desligado" });
+    dismissNotice();
+    expect(useStudio.getState().notice).toBe("desligado");
+    useStudio.setState({ status: "ready" });
+    dismissNotice();
+    expect(useStudio.getState().notice).toBeNull();
   });
 });
 

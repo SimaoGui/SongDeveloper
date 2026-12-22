@@ -11,7 +11,7 @@ import { voiceTrace } from "../mic/trace.ts";
 import { currentEngine, openMicrophone, restMicrophone, studioEngine, voiceDelay, wakeAudio, whenMicrophoneIsLost } from "./audio.ts";
 import { ask } from "./request.ts";
 import { useSettings } from "./settings.ts";
-import { commandsDone, dismissNotice, needsKey, showNotice, useStudio } from "./studio.ts";
+import { commandsDone, dismissNotice, needsKey, showNotice, useStudio, type Ask } from "./studio.ts";
 import { hearTake, hushTake, measure, previewTake, takePastLoop } from "./take.ts";
 import { isEmptyCapture, isTurn, nextTurn, useVoice } from "./voice-state.ts";
 
@@ -87,7 +87,9 @@ export async function finishTalking(): Promise<void> {
     showNotice("Não ouvi nada. Confira se o microfone certo está escolhido e fale de novo.");
     return;
   }
-  const audio = await speechAudio(recording);
+  let audio: Ask["audio"];
+  try { audio = await speechAudio(recording); }
+  catch (error) { if (isTurn(turn)) fail(error); return; }
   if (!isTurn(turn)) return;
   set({ step: "idle" });
   await ask({ audio });
@@ -196,6 +198,7 @@ export function cancelVoice(): void {
   nextTurn();
   if (speech) { clearTimeout(speech.limit); speech.stopListening(); speech.take.cancel(); speech = null; restMicrophone(); }
   endSinging()?.take.cancel();
+  if (step === "analysing") listener.cancel();
   const wasSinging = step === "opening-song" || step === "counting" || step === "singing";
   if (startedMusic) { startedMusic = false; currentEngine()?.pause(); currentEngine()?.rewind(); }
   voiceTrace.clear();

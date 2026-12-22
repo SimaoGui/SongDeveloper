@@ -107,8 +107,8 @@ const note = (entry: Omit<LogEntry, "id">) => set({ log: [...get().log, { ...ent
 
 export interface Ask { text?: string | undefined; audio?: TurnRequest["audio"] }
 
-/** Envia um pedido em texto ou fala, com o canto se houver. Devolve null em caso de erro. */
-export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse | null> {
+/** Envia um pedido em texto ou fala, com o canto se houver. `received` roda antes de a música tocar. Devolve null em caso de erro. */
+export async function askTurn(ask: Ask, capture?: Capture, received?: (response: TurnResponse) => void): Promise<TurnResponse | null> {
   const engine = currentEngine();
   const position = engine?.position();
   const { selected } = get();
@@ -125,6 +125,7 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
       ...base, say: response.say, actions: response.actions, failed: false, latencyMs: response.latencyMs, brain: response.brain,
       question: response.question && response.question !== response.say ? response.question : null,
     });
+    received?.(response);
     await follow(response);
     return response;
   } catch (error) {
@@ -134,20 +135,19 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
   } finally { set({ thinking: false }); }
 }
 
-/** Coloca o canto na música por um botão. A conversa registra como se fosse um pedido. */
-export async function placeCapture(args: Record<string, unknown>, capture: Capture, asked: string, more: string): Promise<boolean> {
+/** Coloca o canto na música por um botão. A conversa registra como se fosse um pedido. `received` roda antes de a música tocar. */
+export async function placeCapture(args: Record<string, unknown>, capture: Capture, asked: string, more: string, received: () => void): Promise<void> {
   set({ thinking: true });
   dismissNotice();
   try {
     const response = await api.command("add_part", args, capture);
     receive(response);
     note({ asked, sang: true, say: response.say + more, actions: [], failed: false, latencyMs: null, brain: null, question: null });
+    received();
     await follow(response);
-    return true;
   } catch (error) {
     set({ notice: errorText(error) });
     void loadStudio();
-    return false;
   } finally { set({ thinking: false }); }
 }
 

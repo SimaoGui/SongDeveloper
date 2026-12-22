@@ -1,10 +1,10 @@
-import { LOOP_BARS } from "@songdev/core";
+import { hasKey, LOOP_BARS } from "@songdev/core";
 import { togglePanel, usePanel } from "../state/panel.ts";
 import { pause, play, restart, setMetronome, useStudio } from "../state/studio.ts";
 import { useVoice } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
-import { bars, hasKey, shortKey } from "../ui/instruments.ts";
+import { bars, shortKey } from "../ui/instruments.ts";
 import { Brand } from "./Brand.tsx";
 import { redo, setBars, SongKey, Tempo, undo, useDownload } from "./song-controls.tsx";
 

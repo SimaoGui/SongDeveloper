@@ -14,6 +14,9 @@ export interface NoteDraft {
   id: number;
   partId: string;
   index: number;
+  /** Onde ela está e qual é, para achá-la de novo se a música mudar por fora. */
+  startBeat: number;
+  pitch: string;
   /** Quanto a nota já andou na tela além do que o servidor devolveu. */
   semitones: number;
   /** A parte disso que já está a caminho. */
@@ -46,7 +49,7 @@ let removing = false;
 
 function start(partId: string, index: number): void {
   const note = notesOf(partId)[index];
-  if (note) show({ id: ++count, partId, index, semitones: 0, sent: 0, sungHz: note.sungHz ?? null, options: optionsFor(note, useStudio.getState().song.key) });
+  if (note) show({ id: ++count, partId, index, startBeat: note.startBeat, pitch: note.pitch, semitones: 0, sent: 0, sungHz: note.sungHz ?? null, options: optionsFor(note, useStudio.getState().song.key) });
 }
 function hear(): void {
   const draft = current(), note = draft && notesOf(draft.partId)[draft.index];
@@ -108,5 +111,9 @@ export async function removeLaneNote(): Promise<void> {
 // As notas podem mudar por fora: desfazer, um pedido novo, a parte apagada.
 useStudio.subscribe(({ song }, before) => {
   const draft = current();
-  if (draft && song !== before.song && draft.index >= notesOf(draft.partId).length) { clearTimeout(timer); show(null); }
+  if (!draft || removing || song === before.song) return;
+  const together = notesOf(draft.partId).map((note, index) => ({ ...note, index })).filter((note) => Math.abs(note.startBeat - draft.startBeat) < 0.01);
+  const found = together.find((note) => note.pitch === draft.pitch) ?? (together.length === 1 ? together[0] : together.find((note) => note.index === draft.index));
+  if (!found) { clearTimeout(timer); show(null); return; }
+  if (found.index !== draft.index || found.pitch !== draft.pitch) show({ ...draft, index: found.index, pitch: found.pitch });
 });

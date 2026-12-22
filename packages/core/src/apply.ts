@@ -1,13 +1,13 @@
 import type { Command, Pattern, ToolArgs } from "./commands.ts";
-import { guessKey, keyLabel, midiToPitch, noteLabel, pitchToMidi, quantizeBeat } from "./music.ts";
+import { guessKey, keyLabel, midiToPitch, noteLabel, pitchToMidi, quantizeBeat, type Key } from "./music.ts";
 import {
-  BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, loopBeats,
+  BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, emptySong, loopBeats,
   type Hit, type Note, type Part, type Song, type VoiceLine,
 } from "./song.ts";
 import { TIMBRES, timbreOf } from "./timbres.ts";
 
 /** O que a pessoa acabou de cantar ou bater com a boca, já em batidas do loop. */
-export interface Capture { notes: Note[]; hits: Hit[]; voice?: VoiceLine | undefined }
+export interface Capture { notes: Note[]; hits: Hit[]; voice?: VoiceLine | undefined; key?: Key | undefined }
 export interface ApplyContext { capture?: Capture | undefined; newId: () => string }
 export type ApplyResult = { ok: true; song: Song; message: string } | { ok: false; error: string };
 
@@ -162,12 +162,19 @@ const INTERVALS: Record<number, string> = { 2: "um tom", 12: "uma oitava", 24: "
 const describeInterval = (semitones: number) =>
   `${semitones > 0 ? "subiu" : "desceu"} ${INTERVALS[Math.abs(semitones)] ?? plural(Math.abs(semitones), "semitom", "semitons")}`;
 
-/** O primeiro canto de uma música sem notas define o tom, para o resto acompanhar a pessoa. */
-function followSinging(song: Song, replacedId: string | null, notes: readonly Note[], source: Part["source"]): { song: Song; message: string } {
+/** O que já foi cantado na música. Um baixo de duas notas não diz o tom sozinho, mas ajuda o canto seguinte a dizer. */
+export const sungNotes = (song: Song, exceptId: string | null = null): Note[] =>
+  song.parts.filter((p) => p.id !== exceptId && p.source === "canto").flatMap((p) => p.notes);
+/** O tom gravado em uma música nova é só um valor inicial. Ele passa a valer quando alguém o escolhe, ou quando há notas escritas nele. */
+export const hasKey = (song: Song, exceptId: string | null = null): boolean =>
+  song.keySet === true || song.parts.some((p) => p.id !== exceptId && p.source !== "canto" && p.notes.length > 0);
+
+/** Enquanto a música não tem tom, o canto o define, para o resto acompanhar a pessoa. */
+function followSinging(song: Song, replacedId: string | null, notes: readonly Note[], source: Part["source"], heard: Key | undefined): { song: Song; message: string } {
   const unchanged = { song, message: "" };
-  if (source !== "canto" || song.keySet || song.parts.some((p) => p.id !== replacedId && p.notes.length > 0)) return unchanged;
-  const key = guessKey(notes);
-  return key ? { song: { ...song, key, keySet: true }, message: ` Pelo seu canto, a música está em ${keyLabel(key)}.` } : unchanged;
+  if (source !== "canto" || hasKey(song, replacedId)) return unchanged;
+  const key = heard ?? guessKey([...sungNotes(song, replacedId), ...notes]);
+  return key ? { song: { ...song, key, keySet: true, keySung: true }, message: ` Pelo seu canto, a música está em ${keyLabel(key)}.` } : unchanged;
 }
 
 const describeEvents = (p: Pick<Part, "notes" | "hits">) =>
@@ -190,14 +197,14 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     };
     const label = a.timbre ? TIMBRES[a.timbre].name : INSTRUMENT_LABELS[a.instrument];
     const kind = plain(a.name).includes(plain(label)) ? "" : ` (${label})`;
-    const tuned = followSinging(song, null, a.pattern === "as_is" ? part.notes : fitNotes(ctx.capture?.notes ?? [], total), part.source);
+    const tuned = followSinging(song, null, a.pattern === "as_is" ? part.notes : fitNotes(ctx.capture?.notes ?? [], total), part.source, ctx.capture?.key);
     return done({ ...tuned.song, parts: [...song.parts, part] }, `Adicionei ${a.name}${kind} com ${describeEvents(part)}.${tuned.message}`);
   }
 
   if (command.tool === "set_song") {
     const { bpm, key, loop_bars } = command.args;
     if (bpm === undefined && !key && !loop_bars) return fail("nenhuma mudança informada");
-    const next: Song = { ...song, bpm: bpm ?? song.bpm, key: key ?? song.key, ...(key && { keySet: true }), loopBars: loop_bars ?? song.loopBars };
+    const next: Song = { ...song, bpm: bpm ?? song.bpm, key: key ?? song.key, ...(key && { keySet: true, keySung: undefined }), loopBars: loop_bars ?? song.loopBars };
     const newTotal = loopBeats(next);
     if (newTotal !== total) {
       next.parts = song.parts.map((p) => ({
@@ -224,13 +231,17 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     done({ ...song, parts: song.parts.map((p) => (p.id === id ? { ...p, ...patch } : p)) }, message);
 
   switch (command.tool) {
-    case "remove_part":
-      return done({ ...song, parts: song.parts.filter((p) => p.id !== id) }, `Removi ${part.name}.`);
+    case "remove_part": {
+      const next = { ...song, parts: song.parts.filter((p) => p.id !== id) };
+      // Sem nenhuma nota, o tom que o canto definiu não vale mais: o próximo canto escolhe de novo.
+      if (song.keySung && next.parts.every((p) => p.notes.length === 0)) Object.assign(next, { key: emptySong().key, keySet: undefined, keySung: undefined });
+      return done(next, `Removi ${part.name}.`);
+    }
 
     case "replace_part_events": {
       const events = resolveEvents(command.args, part.instrument === "drum_kit", ctx, total);
       if (typeof events === "string") return fail(events);
-      const tuned = followSinging(song, id, command.args.pattern === "as_is" ? events.notes : fitNotes(ctx.capture?.notes ?? [], total), events.source);
+      const tuned = followSinging(song, id, command.args.pattern === "as_is" ? events.notes : fitNotes(ctx.capture?.notes ?? [], total), events.source, ctx.capture?.key);
       const parts = song.parts.map((p) => (p.id === id ? { ...p, ...events } : p));
       return done({ ...tuned.song, parts }, `Refiz ${part.name} com ${describeEvents(events)}.${tuned.message}`);
     }

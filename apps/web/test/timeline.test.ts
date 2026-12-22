@@ -125,6 +125,12 @@ describe("loop", () => {
     expect(timeline.timeOf(0)).toBe(5);
   });
 
+  it("sabe onde o loop estava muito tempo atrás", () => {
+    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, { beats: 4, lanes: new Map() });
+    for (let now = 0; now < 90; now += 0.05) timeline.advance(now);
+    expect(timeline.positionAt(1.25)).toEqual({ beat: 2.5, loopBeats: 4, pass: 0 });
+    expect(timeline.positionAt(20.5)).toEqual({ beat: 1, loopBeats: 4, pass: 10 });
+  });
   it("depois de uma travada, volta na posição certa sem tocar tudo de uma vez", () => {
     const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(threeParts()));
     timeline.advance(0.15);

@@ -14,6 +14,9 @@ const API_PORT = Number(process.env.SMOKE_API_PORT || 8791);
 const WEB_PORT = Number(process.env.SMOKE_WEB_PORT || 5191);
 const URL = `http://127.0.0.1:${WEB_PORT}/`;
 
+/** O erro do servidor que o próprio teste pede. */
+const EXPECTED = /status of 502/;
+
 let failures = 0;
 function check(name, ok, detail = "") {
   if (!ok) failures++;
@@ -161,6 +164,7 @@ async function singingTest(page) {
   await page.fill("#pedido", "Quero um teclado base tocando assim");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".ultima:has-text('Agora cante')");
+  await page.request.post(`${URL}api/_teste`, { data: { failNext: true } });
   await singThree(page);
   await page.waitForTimeout(1050);
   const reading = await page.locator(".leitura").innerText();
@@ -168,6 +172,9 @@ async function singingTest(page) {
   check("a tela inteira fica laranja enquanto canta", (await page.locator(".app").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(255, 87, 34)");
   await page.waitForTimeout(1300);
   await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.waitForSelector(".ultima:has-text('não respondeu')");
+  check("com erro do servidor, o canto continua na tela com o aviso", await page.locator(".conferir").isVisible());
+  await page.getByRole("button", { name: "Usar neste pedido" }).click();
   await page.waitForSelector(".faixa");
   const pitches = (await getSong(page)).song.parts[0].notes.map((n) => n.pitch).join(" ");
   check("o canto vira a parte pedida", pitches === "A3 C4 E4", pitches);
@@ -189,6 +196,12 @@ async function correctingTest(page) {
   await page.getByRole("button", { name: "Subir meio tom" }).click();
   await page.locator(".conferir .bloco").nth(2).click();
   await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Cantar de novo" }).click();
+  await page.waitForSelector(".vivo");
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await page.waitForSelector(".conferir");
+  check("cancelar o canto novo traz de volta o anterior, já corrigido", (await page.locator(".conferir .bloco").count()) === 2);
+  check("o foco vai para o botão principal", await page.evaluate(() => document.activeElement.hasAttribute("data-principal")));
   await page.getByRole("button", { name: "Colocar como teclado" }).click();
   await page.waitForSelector(".faixa");
   const { notes, repeatBars } = (await getSong(page)).song.parts[0];
@@ -236,7 +249,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(10_000);
     const problems = [];
-    page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(m.text()); });
+    page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
     const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, correcao: correctingTest, gravacoes: recordingTest };

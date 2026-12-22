@@ -2,7 +2,7 @@ import { applyCommand, emptySong, guessKey, keyLabel, midiToHz } from "@songdev/
 import type { DetectedNote, Reading, Recording } from "@songdev/listen";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstPass, fitToLoop, listen, pastLoop, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
-import { Listener, type WorkerLike } from "../src/mic/listener.ts";
+import { Cancelled, Listener, type WorkerLike } from "../src/mic/listener.ts";
 
 const FIT: Fit = { bpm: 120, loopBeats: 16, startBeat: 0, fromStart: false, strength: 1, help: "cantei", version: 0, key: null, fromFirst: false };
 const sung = (midi: number, startSec: number, durationSec = 0.4): DetectedNote => ({ midi, hz: midiToHz(midi), startSec, durationSec, confidence: 1, level: 0.8 });
@@ -38,6 +38,20 @@ describe("canto no loop", () => {
     expect(pastLoop(heard, { ...FIT, loopBeats: 32 })).toBeNull();
     const long = melody(...Array.from({ length: 80 }, (_, i) => sung(60, i * 0.5)));
     expect(pastLoop(long, FIT)).toEqual({ lost: 64, bars: null });
+  });
+});
+
+describe("linha da voz", () => {
+  const curve = [0, 0.1, 0.2, 0.3].map((at): [number, number] => [at, 60]);
+  it("quem entra um pouco antes da volta tem a nota e a linha no tempo 1", () => {
+    const heard: Heard = { ...melody(sung(60, 0.95), sung(62, 1.5)), curves: [curve, curve] };
+    const { notes, voice } = fitToLoop(heard, { ...FIT, startBeat: 14 }).capture;
+    expect(notes.map((n) => n.startBeat)).toEqual([0, 1]);
+    expect(voice!.map((piece) => piece[0]![0])).toEqual([0.1, 1]);
+  });
+  it("a nota do fim do loop não continua no começo dele", () => {
+    const { voice } = fitToLoop({ ...melody(sung(60, 0)), curves: [curve] }, { ...FIT, startBeat: 15.75 }).capture;
+    expect(voice!.flat().every(([at]) => at >= 15.75 && at <= 16)).toBe(true);
   });
 });
 
@@ -148,5 +162,16 @@ describe("medida fora da linha principal", () => {
     stuck = false;
     expect(await listener.hear(recording, "melodia", FIT, null)).toEqual(answer);
     expect(workers).toHaveLength(2);
+  });
+  it("cancelar para a conta, e o próximo canto não espera por ela", async () => {
+    let busy = true;
+    const { workers, create } = fake((worker, { id }) => { if (!busy) reply(worker, { id, heard: answer }); });
+    const listener = new Listener(create, () => answer);
+    const first = expect(listener.hear(recording, "melodia", FIT, null)).rejects.toBeInstanceOf(Cancelled);
+    listener.cancel();
+    await first;
+    expect(workers.map((worker) => worker.closed)).toEqual([true, false]);
+    busy = false;
+    expect(await listener.hear(recording, "melodia", FIT, null)).toEqual(answer);
   });
 });
