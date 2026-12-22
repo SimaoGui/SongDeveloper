@@ -9,6 +9,7 @@
   "dependencies": {
     "@songdev/core": "*",
     "@songdev/listen": "*",
-    "@songdev/server": "*"
+    "@songdev/server": "*",
+    "@google/genai": "^3.12.0"
   }
 }
