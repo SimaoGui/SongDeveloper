@@ -3,7 +3,10 @@ import { SAMPLES } from "@songdev/phase0";
 import { describe, expect, it } from "vitest";
 import { isGuided, nextMissing, referenceSong, syllableSteps, totalBeats } from "../src/gravacoes/script.ts";
 import { clickDelay } from "../src/mic/clicks.ts";
+import { LiveBeat, liveNotes, liveVoice } from "../src/mic/live.ts";
+import { optionsFor } from "../src/state/note-edit.ts";
 import { receive, useStudio } from "../src/state/studio.ts";
+import { viewOf } from "../src/state/view.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
 import { drumStaff, pitchStaff, rangeOf, voicePath } from "../src/studio/staff.ts";
 import { hasKey } from "../src/ui/instruments.ts";
@@ -73,6 +76,42 @@ describe("pauta", () => {
     expect(hasKey(emptySong())).toBe(false);
     expect(hasKey({ ...emptySong(), keySet: true })).toBe(true);
     expect(hasKey({ ...emptySong(), parts: [part("piano", { notes: [note("A3", 0)] })] })).toBe(true);
+  });
+});
+
+describe("voz ao vivo", () => {
+  const minor = { tonic: "A", mode: "minor" } as const;
+  /** Uma medida a cada 0,05 batida. `null` é silêncio. */
+  const points = (...midis: (number | null)[]) => midis.map((midi, i) => ({ beat: i * 0.05, pass: 0, midi, level: 0.4 }));
+  const many = (midi: number | null, times: number) => Array.from({ length: times }, () => midi);
+  it("cada altura firme vira uma nota do tom, e o deslize até ela não", () => {
+    const heard = liveNotes(points(...many(57.2, 10), 58, 59, ...many(60.3, 10), null, null, null, ...many(63.6, 8)), minor);
+    expect(heard.map((n) => n.midi)).toEqual([57, 60, 64]);
+    expect(heard[1]!.from).toBeLessThan(heard[1]!.to);
+  });
+  it("um estalo curto não vira nota, e uma falha de uma medida não quebra a nota", () => {
+    expect(liveNotes(points(60, 60, null, null, null), null)).toEqual([]);
+    expect(liveNotes(points(...many(60, 6), null, ...many(60, 6), null, null), null)).toHaveLength(1);
+  });
+  it("a linha da voz quebra no silêncio e nos saltos de oitava do detector", () => {
+    expect(liveVoice(points(60, 60.2, null, 62, 62.1, 74, 74.1)).map((piece) => piece.length)).toEqual([2, 2, 2]);
+  });
+  it("cada som da boca vira a sua batida, uma vez só", () => {
+    const tone = (hz: number) => Float32Array.from({ length: 960 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 48_000));
+    const beat = new LiveBeat();
+    for (const [at, hz] of [[0, 90], [1, 1200], [2, 6000]] as const) {
+      for (let k = 0; k < 10; k++) beat.hear(at + k * 0.03, 0, k < 4 ? 0.6 - k * 0.1 : 0.05, tone(hz), 48_000);
+    }
+    expect(beat.hits.map((h) => [h.beat, h.drum])).toEqual([[0, "kick"], [1, "snare"], [2, "hihat_closed"]]);
+  });
+  it("as trocas de uma nota são ela, a que saiu da boca e as vizinhas no tom", () => {
+    expect(optionsFor({ pitch: "A4", sungHz: 415.3 }, minor)).toEqual(["A4", "G#4", "G4"]);
+    expect(optionsFor({ pitch: "A4" }, minor)).toEqual(["A4", "G4", "B4"]);
+    expect(optionsFor({ pitch: "C4" }, { tonic: "C", mode: "major" })).toEqual(["C4", "B3", "D4"]);
+  });
+  it("o palco mostra uma coisa só", () => {
+    expect([viewOf("idle", null, false), viewOf("talking", null, true), viewOf("opening-song", null, true), viewOf("counting", null, false), viewOf("singing", null, true), viewOf("analysing", null, true)])
+      .toEqual(["comeco", "faixas", "contagem", "contagem", "canto", "contagem"]);
   });
 });
 

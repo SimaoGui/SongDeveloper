@@ -56,12 +56,14 @@ const LOUD_ENOUGH = 0.16;
 /** Quanto o volume precisa subir sobre o mais baixo recente para ser uma batida nova. */
 const RISE = 0.14;
 const REST_BEATS = 0.12;
+const QUIET = 0.1;
 
 /** Batidas com a boca, na hora em que acontecem. "ts" cruza o zero muito mais que "tum", e "pá" fica no meio. */
 export class LiveBeat {
   hits: LiveHit[] = [];
-  #floor = 1;
-  clear(): void { this.hits = []; this.#floor = 1; }
+  /** O silêncio antes da primeira medida: quem bate bem no tempo 1 também conta. */
+  #floor = QUIET;
+  clear(): void { this.hits = []; this.#floor = QUIET; }
   hear(beat: number, pass: number, level: number, samples: Float32Array, sampleRate: number): void {
     const last = this.hits.at(-1);
     const rested = !last || last.pass !== pass || beat - last.beat > REST_BEATS;

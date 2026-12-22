@@ -111,6 +111,28 @@ describe("comandos", () => {
   });
 });
 
+describe("linha da voz", () => {
+  const voice: [number, number][][] = [[[0, 57.1], [0.5, 57.3]], [[6, 60], [7, 60.2], [8.5, 60]], [[15.9, 64]]];
+  const withVoice = (args: object = {}) => must(emptySong(), "add_part", { name: "Base", instrument: "piano", events_from: "captured", ...args }, { ...sung, voice }).song;
+  const voiceOf = (song: Song) => song.parts[0]!.voice;
+  it("fica na parte cantada, sem pedaços de um ponto só", () => { expect(voiceOf(withVoice())).toEqual(voice.slice(0, 2)); });
+  it("não aparece em bateria nem em parte escrita", () => {
+    const hits = [{ drum: "kick" as const, startBeat: 0, velocity: 0.8 }];
+    expect(voiceOf(must(emptySong(), "add_part", { name: "B", instrument: "drum_kit", events_from: "captured" }, { notes: [], hits, voice }).song)).toBeUndefined();
+    expect(voiceOf(must(emptySong(), "add_part", { name: "B", instrument: "piano", events_from: "written", notes: sung.notes }, { ...sung, voice }).song)).toBeUndefined();
+  });
+  it("some ao transpor, porque deixaria de combinar com as notas, e é cortada quando o loop encolhe", () => {
+    const song = withVoice(), id = song.parts[0]!.id;
+    expect(voiceOf(must(song, "edit_notes", { part_id: id, operation: "transpose", semitones: 12 }).song)).toBeUndefined();
+    expect(voiceOf(must(song, "set_song", { loop_bars: 2 }).song)).toEqual([voice[0], [[6, 60], [7, 60.2]]]);
+    expect(voiceOf(must(song, "set_song", { loop_bars: 8 }).song)).toEqual(voice.slice(0, 2));
+  });
+  it("música salva antes de ela existir continua válida", () => {
+    const { voice: _, ...part } = withVoice().parts[0]!;
+    expect(SongSchema.safeParse({ ...withVoice(), parts: [part] }).success).toBe(true);
+  });
+});
+
 describe("timbres", () => {
   const withPiano = (args: object = {}) => must(emptySong(), "add_part", { name: "Teclado base", instrument: "piano", events_from: "captured", ...args }, sung);
 
