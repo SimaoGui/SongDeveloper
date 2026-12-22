@@ -27,17 +27,20 @@ export function Slider({ label, hideLabel, value, min, max, step, format, onPrev
     const element = input.current!;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // O "change" nativo só dispara ao soltar; o onChange do React dispara a cada movimento.
-    const released = () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const next = Number(element.value);
-        const { onCommit, onPreview, value } = actions.current;
-        if (next !== value && (await onCommit(next)) === false) onPreview?.(value);
-        setDraft(null);
-      }, SETTLE_MS);
+    const commit = async () => {
+      timer = undefined;
+      const next = Number(element.value);
+      const { onCommit, onPreview, value } = actions.current;
+      if (next !== value && (await onCommit(next)) === false) onPreview?.(value);
+      setDraft(null);
     };
+    const released = () => { clearTimeout(timer); timer = setTimeout(() => void commit(), SETTLE_MS); };
     element.addEventListener("change", released);
-    return () => { clearTimeout(timer); element.removeEventListener("change", released); };
+    return () => {
+      element.removeEventListener("change", released);
+      // Fechar o painel logo depois de soltar não pode perder a mudança.
+      if (timer !== undefined) { clearTimeout(timer); void commit(); }
+    };
   }, []);
 
   const shown = draft ?? value;

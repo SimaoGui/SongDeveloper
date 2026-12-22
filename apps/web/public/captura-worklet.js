@@ -8,6 +8,9 @@ class Captura extends AudioWorkletProcessor {
     this.bloco = new Float32Array(TAMANHO);
     this.cheio = 0;
     this.quadro = 0;
+    this.ligado = true;
+    // Sem isto o navegador mantém o processador vivo mesmo com o microfone fechado.
+    this.port.onmessage = () => { this.ligado = false; };
   }
 
   process([entrada]) {
@@ -24,7 +27,7 @@ class Captura extends AudioWorkletProcessor {
         this.cheio = 0;
       }
     }
-    return true;
+    return this.ligado;
   }
 }
 

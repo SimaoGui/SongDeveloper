@@ -31,7 +31,13 @@
 }
 .referencia.batida { height: calc(var(--linhas) * 58px); }
 .referencia i { position: absolute; font-style: normal; font-family: var(--mono); color: var(--tinta); white-space: nowrap; }
-.ref-nota { height: 26px; line-height: 26px; padding-left: 6px; margin-top: 4px; border-radius: 3px; background: var(--teclas); border-right: 2px solid var(--palco); overflow: hidden; font-size: 0.85rem; }
+.ref-moldura { display: grid; grid-template-columns: var(--calha) minmax(0, 1fr); }
+.ref-nomes { position: relative; font-family: var(--mono); font-size: 0.8rem; color: var(--texto-calmo); }
+.ref-nomes i { position: absolute; right: 10px; display: grid; align-items: center; height: var(--altura); font-style: normal; line-height: 1; }
+.ref-nota { display: flex; align-items: center; height: var(--altura); max-height: 30px; border-radius: 3px; background: var(--teclas); border-right: 2px solid var(--palco); font-size: 0.85rem; container-type: size; }
+/* O nome só entra na nota quando cabe inteiro. */
+.ref-nota span { display: none; padding-left: 6px; line-height: 1; }
+@container (min-width: 46px) and (min-height: 16px) { .ref-nota span { display: block; } }
 .ref-toque { translate: 1px -50%; padding: 5px; border-radius: 3px; background: var(--bateria); font-size: 0.85rem; line-height: 1; }
 .referencia .agora { inset-block: 0; }
 .amostra[data-passo="recording"] .agora { background: var(--voz); width: 3px; }
@@ -52,7 +58,8 @@
   .gravacoes main { grid-template-columns: minmax(0, 1fr); padding: 8px 12px 40px; gap: 22px; }
   .roteiro { order: 3; }
   .referencia { height: 190px; }
+  .ref-nomes { font-size: 0.7rem; }
+  .ref-nomes i { right: 6px; }
   .referencia i { font-size: 0.68rem; }
-  .ref-nota { padding-left: 3px; }
   .ref-toque { padding: 4px 2px; }
 }

@@ -18,6 +18,8 @@ const PATHS = {
   muted: <><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z" fill="currentColor" /><path d="m16 9.5 5 5m0-5-5 5" /></>,
   solo: <><path d="M4.5 15v-2.5a7.5 7.5 0 0 1 15 0V15" /><rect x="3.5" y="14" width="4" height="6" rx="1.5" fill="currentColor" /><rect x="16.5" y="14" width="4" height="6" rx="1.5" fill="currentColor" /></>,
   chevron: <path d="m6 9.5 6 6 6-6" />,
+  up: <path d="M12 19V5.500m-5.5 5L12 5l5.5 5.500" />,
+  down: <path d="M12 5v13.500m-5.5-5L12 19l5.5-5.500" />,
   trash: <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10.5 10.5v6M13.5 10.5v6" />,
   close: <path d="m6 6 12 12M18 6 6 18" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,

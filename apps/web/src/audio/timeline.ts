@@ -52,7 +52,19 @@ export class Timeline {
   get hasPending(): boolean { return this.#next !== null; }
 
   /** As notas novas entram no começo da próxima volta. */
-  queue(content: LoopContent): void { this.#next = content; }
+  queue(content: LoopContent): void {
+    this.#next = content;
+    const pass = this.#pass;
+    if (content.beats >= pass.beats) return;
+    // Um loop encurtado não espera a volta antiga inteira: a virada é no próximo múltiplo do tamanho novo.
+    const beats = Math.max(1, Math.ceil((this.#cursor - pass.start) / content.beats)) * content.beats;
+    if (beats < pass.beats) this.#passes = [...this.#passes.slice(0, -1), { ...pass, beats }];
+  }
+
+  /** Troca as notas de uma parte já nesta volta. Vale para o que ainda não foi agendado. */
+  setLane(partId: string, events: readonly PartEvent[]): void {
+    this.#content = { ...this.#content, lanes: new Map([...this.#content.lanes, [partId, events]]) };
+  }
 
   /** Uma parte apagada para já; não espera a volta acabar. */
   drop(partIds: readonly string[]): void {

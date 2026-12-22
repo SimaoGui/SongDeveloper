@@ -68,6 +68,16 @@ function fakeStudio() {
   };
 }
 
+const getSong = async (page) => (await page.request.get(`${URL}api/song`)).json();
+const stage = (page, step) => page.waitForSelector(`.palco[data-passo="${step}"]`);
+
+/** Canta três notas a partir do tempo 1. */
+async function singThree(page) {
+  await page.getByRole("button", { name: /^Cantar/ }).click();
+  await stage(page, "singing");
+  await page.evaluate(() => { [220, 261.63, 329.63].forEach((hz, i) => window.sing(hz, 0.2 + i * 0.6, 0.55)); });
+}
+
 async function studioTest(page) {
   await page.goto(URL);
   await page.waitForSelector(".comeco");
@@ -78,6 +88,7 @@ async function studioTest(page) {
     await page.keyboard.press("Enter");
     await page.waitForFunction((n) => document.querySelectorAll(".faixa").length === n, i + 1);
   }
+  check("pedido digitado durante outro vai logo depois", true);
   await page.waitForTimeout(1500);
   const loud = await page.evaluate(() => window.loudness());
   check("três partes tocando", loud > -35 && loud < -6, `${loud.toFixed(1)} dB`);
@@ -90,6 +101,21 @@ async function studioTest(page) {
   await page.getByRole("button", { name: "Desfazer" }).click();
   await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Silenciar"][aria-pressed="true"]').length === 2);
   check("desfazer volta um passo", true);
+
+  await page.locator(".bpm input").fill("");
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(300);
+  const { song } = await getSong(page);
+  check("BPM vazio mantém o andamento", song.bpm === 110 && (await page.locator(".bpm input").inputValue()) === "110", `${song.bpm}`);
+
+  await page.locator(".faixa").nth(1).locator(".nota").first().click();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  const before = song.parts[1].notes[0].pitch;
+  // As setas esperam a pessoa parar, e vão em um comando só.
+  await page.waitForResponse((r) => r.url().endsWith("/api/command"));
+  const after = (await getSong(page)).song.parts[1].notes[0].pitch;
+  check("as setas corrigem uma nota da faixa", before === "A1" && after === "B1", `${before} para ${after}`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(200);
@@ -105,32 +131,65 @@ async function singingTest(page) {
   await page.fill("#pedido", "Quero um teclado base tocando assim");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".esperando");
-  await page.getByRole("button", { name: /^Cantar/ }).click();
-  await page.waitForSelector('.palco[data-passo="singing"]');
-  await page.evaluate(() => { [220, 261.63, 329.63].forEach((hz, i) => window.sing(hz, 0.2 + i * 0.6, 0.55)); });
+  await singThree(page);
   await page.waitForTimeout(1050);
   const reading = await page.locator(".leitura").innerText();
   check("nota e Hz ao vivo", /Dó/.test(reading) && /26[12],\d Hz/.test(reading), reading.replace(/\s+/g, " "));
+  check("o texto fica travado enquanto canta", await page.locator("#pedido").evaluate((e) => e.readOnly));
   await page.waitForTimeout(1300);
   await page.getByRole("button", { name: /^Pronto/ }).click();
   await page.waitForSelector(".faixa");
-  const { song } = await (await page.request.get(`${URL}api/song`)).json();
-  const pitches = song.parts[0].notes.map((n) => n.pitch).join(" ");
+  const pitches = (await getSong(page)).song.parts[0].notes.map((n) => n.pitch).join(" ");
   check("o canto vira a parte pedida", pitches === "A3 C4 E4", pitches);
 }
 
-async function recordingTest(page) {
-  await page.goto(`${URL}#/gravacoes`);
-  await page.waitForSelector(".amostra");
-  await page.getByRole("button", { name: "Gravar" }).click();
+async function correctingTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  await page.getByRole("button", { name: /^Cantar/ }).click();
+  await stage(page, "singing");
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await stage(page, "idle");
+  check("cancelar não deixa nada para trás", (await page.locator(".conferir").count()) === 0);
+
+  await singThree(page);
+  await page.waitForTimeout(2300);
+  await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.locator(".palco-notas .nota").nth(1).click();
+  await page.getByRole("button", { name: "Subir meio tom" }).click();
+  await page.locator(".palco-notas .nota").nth(2).click();
+  await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Teclado base" }).click();
+  await page.waitForSelector(".faixa");
+  const { notes } = (await getSong(page)).song.parts[0];
+  const text = notes.map((n) => `${n.pitch} ${Math.round(n.sungHz)}`).join(", ");
+  check("a correção vai junto, com o Hz cantado", text === "A3 220, C#4 262", text);
+}
+
+async function recordOne(page) {
+  await page.getByRole("button", { name: "Gravar", exact: true }).click();
   await page.waitForSelector('.amostra[data-passo="recording"]');
   await page.evaluate(() => window.sing(150, 0.1, 0.4));
   await page.waitForTimeout(900);
   await page.getByRole("button", { name: "Pronto" }).click();
   await page.getByRole("button", { name: "Salvar e seguir" }).click();
+}
+
+async function recordingTest(page) {
+  await page.goto(`${URL}#/gravacoes`);
+  await page.waitForSelector('.amostra[data-passo="ready"]');
+  await recordOne(page);
   await page.waitForSelector(".roteiro [data-gravada]");
   const { recorded } = await (await page.request.get(`${URL}api/samples`)).json();
   check("gravação de teste salva", recorded.length === 1, recorded.join());
+
+  await page.locator(".roteiro [data-gravada]").click();
+  await recordOne(page);
+  await page.waitForSelector(".confirmar[open]");
+  check("trocar uma gravação pronta pede confirmação", true);
+  await page.getByRole("button", { name: "Trocar pela nova" }).click();
+  await page.waitForSelector('.amostra[data-passo="ready"]');
 }
 
 async function main() {
@@ -150,7 +209,7 @@ async function main() {
     page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    for (const test of [studioTest, singingTest, recordingTest]) await test(page);
+    for (const test of [studioTest, singingTest, correctingTest, recordingTest]) await test(page);
     check("sem erros no console", problems.length === 0, problems.join(" | "));
   } finally {
     await browser?.close();

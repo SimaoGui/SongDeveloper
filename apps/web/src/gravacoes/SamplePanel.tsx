@@ -1,5 +1,6 @@
 import type { Sample } from "@songdev/phase0";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
+import { useSettings } from "../state/settings.ts";
 import { useFrame } from "../ui/hooks.ts";
 import { Icon } from "../ui/icons.tsx";
 import {
@@ -9,11 +10,14 @@ import { ReferenceRoll } from "./ReferenceRoll.tsx";
 import { isGuided, totalBeats } from "./script.ts";
 
 export function SamplePanel({ sample, again }: { sample: Sample; again: boolean }) {
-  const { step, recording, playingBack, clicks, problem } = useRecorder();
+  const { step, recording, playingBack, heard, problem } = useRecorder();
+  const headphones = useSettings((s) => s.headphones);
   const panel = useRef<HTMLElement>(null);
   const count = useRef<HTMLElement>(null);
   const main = useRef<HTMLButtonElement>(null);
   const guided = isGuided(sample);
+  /** Gravar sem ter ouvido a referência quase sempre sai errado. */
+  const listenFirst = guided && !again && !heard.has(sample.id);
   const recordingNow = step === "opening" || step === "counting" || step === "recording";
 
   // Quem usa o teclado segue com Enter, sem procurar o próximo botão.
@@ -55,7 +59,7 @@ export function SamplePanel({ sample, again }: { sample: Sample; again: boolean 
           : step === "opening" ? "Abrindo o microfone…"
           : step === "saving" ? "Salvando…"
           : step === "review" ? "Ouça como ficou. Se errou, grave de novo."
-          : sample.kind === "melodia" ? "Ouça, depois cante com “lá” ou “tá”." : sample.kind === "batida" ? "Ouça, depois faça com a boca." : "Grave quando quiser."
+          : sample.kind === "melodia" ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. Cante com “da” ou “ta”, uma sílaba por nota.` : sample.kind === "batida" ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. Faça a batida com a boca.` : "Grave quando quiser."
         }</span>
         {recordingNow && <span className="nivel" aria-hidden="true"><i /></span>}
       </div>
@@ -64,29 +68,36 @@ export function SamplePanel({ sample, again }: { sample: Sample; again: boolean 
       <div className="amostra-acoes">
         {recordingNow ? (
           <>
-            {!guided && <button type="button" ref={main} className="grande cantando" disabled={step !== "recording"} onClick={() => void finishRecording()}><Icon name="stop" size={24} /><span><strong>Pronto</strong></span></button>}
+            {!guided && <button type="button" ref={main} className="grande cantando" disabled={step !== "recording"} onClick={once(finishRecording)}><Icon name="stop" size={24} /><span><strong>Pronto</strong></span></button>}
             <button type="button" className="botao com-texto" ref={guided ? main : undefined} onClick={cancelRecording}>Cancelar</button>
           </>
         ) : step === "review" || step === "saving" ? (
           <>
-            <button type="button" ref={main} className="grande principal" disabled={step === "saving"} onClick={() => void saveRecording()}><Icon name="check" size={24} /><span><strong>Salvar e seguir</strong></span></button>
+            <button type="button" ref={main} className="grande principal" disabled={step === "saving"} onClick={once(saveRecording)}><Icon name="check" size={24} /><span><strong>Salvar e seguir</strong></span></button>
             <button type="button" className="botao com-texto" disabled={step === "saving" || !recording} onClick={togglePlayback}><Icon name={playingBack ? "stop" : "play"} />{playingBack ? "Parar" : "Ouvir a gravação"}</button>
             {guided && <button type="button" className="botao com-texto" disabled={step === "saving"} onClick={() => void listenReference(sample)}><Icon name="play" />Ouvir a referência</button>}
             <button type="button" className="botao com-texto" disabled={step === "saving"} onClick={() => void startRecording()}><Icon name="record" />Gravar de novo</button>
           </>
         ) : (
           <>
-            <button type="button" ref={main} className="grande principal" onClick={() => void startRecording()}><Icon name="record" size={24} /><span><strong>Gravar</strong></span></button>
-            {guided && (step === "listening"
-              ? <button type="button" className="botao com-texto" onClick={stopListening}><Icon name="stop" />Parar</button>
-              : <button type="button" className="botao com-texto" onClick={() => void listenReference(sample)}><Icon name="play" />Ouvir</button>)}
-            {guided && <label className="marcar"><input type="checkbox" checked={clicks} onChange={(e) => useRecorder.setState({ clicks: e.target.checked })} />Cliques enquanto gravo (só com fone)</label>}
+            {step === "listening"
+              ? <button type="button" ref={main} className="grande principal" onClick={stopListening}><Icon name="stop" size={24} /><span><strong>Parar</strong></span></button>
+              : listenFirst
+                ? <button type="button" ref={main} className="grande principal" onClick={() => void listenReference(sample)}><Icon name="play" size={24} /><span><strong>Ouvir</strong></span></button>
+                : <button type="button" ref={main} className="grande principal" onClick={once(startRecording)}><Icon name="record" size={24} /><span><strong>Gravar</strong></span></button>}
+            {listenFirst || step === "listening"
+              ? <button type="button" className="botao com-texto" onClick={once(startRecording)}><Icon name="record" />Gravar</button>
+              : guided && <button type="button" className="botao com-texto" onClick={() => void listenReference(sample)}><Icon name="play" />Ouvir de novo</button>}
+            {guided && <label className="marcar"><input type="checkbox" checked={headphones} onChange={(e) => useSettings.setState({ headphones: e.target.checked })} />Estou de fone: tocar cliques enquanto gravo</label>}
           </>
         )}
       </div>
     </section>
   );
 }
+
+/** O segundo clique de um clique duplo cairia no botão que acabou de aparecer no lugar. */
+const once = (action: () => Promise<void>) => (event: MouseEvent) => { if (event.detail < 2) void action(); };
 
 function contextOf({ fixture, capture }: Extract<Sample, { kind: "pedido" }>): string {
   const place = fixture === "vazia" ? "Imagine o loop ainda vazio" : "Imagine teclado, baixo e bateria já tocando";

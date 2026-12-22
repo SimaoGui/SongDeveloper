@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /** Chama a função a cada quadro da tela, sem renderizar o React de novo. */
 export function useFrame(callback: () => void): void {
@@ -31,6 +31,16 @@ export function prepareCanvas(canvas: HTMLCanvasElement, context: CanvasRenderin
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
   context.setTransform(scale, 0, 0, scale, 0, 0);
+}
+
+/** Se o elemento sai da tela com o foco dentro, o foco vai para o lugar indicado, em vez de voltar ao começo da página. */
+export function useFocusHandoff(ref: RefObject<HTMLElement | null>, next: (leaving: HTMLElement) => HTMLElement | null): void {
+  const latest = useRef(next);
+  useLayoutEffect(() => { latest.current = next; });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    return () => { if (element?.contains(document.activeElement)) latest.current(element)?.focus({ preventScroll: true }); };
+  }, [ref]);
 }
 
 export const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;

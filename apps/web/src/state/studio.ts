@@ -1,6 +1,7 @@
 import { emptySong, type ActionResult, type BrainKind, type Capture, type Health, type Song, type SongView, type ToolName, type TurnRequest, type TurnResponse } from "@songdev/core";
 import { create } from "zustand";
 import { api, errorText } from "../api/client.ts";
+import { currentRoute } from "../app/route.ts";
 import type { Engine } from "../audio/engine.ts";
 import { currentEngine, studioEngine, whenEngineStarts } from "./audio.ts";
 
@@ -34,7 +35,7 @@ interface StudioState extends SongView {
 }
 
 export const useStudio = create<StudioState>(() => ({
-  song: emptySong(), canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
+  song: emptySong(), revision: 0, canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
   playing: false, metronome: false, waiting: new Set(), landed: new Map(), notice: null, samples: "off", selected: null,
 }));
 const set = useStudio.setState;
@@ -48,45 +49,69 @@ whenEngineStarts((engine) => {
 
 const eventsOf = (song: Song) => new Map(song.parts.map((p) => [p.id, JSON.stringify([p.notes, p.hits])]));
 
-/** O servidor é o dono da música: o que ele devolve substitui o que está na tela. */
-function receive({ song, canUndo, canRedo, unsaved }: SongView): void {
+/**
+ * O servidor é o dono da música: o que ele devolve substitui o que está na tela.
+ * Uma resposta lenta pode chegar depois de outra mais nova; pela revisão ela é reconhecida e deixada de lado.
+ */
+export function receive({ song, revision, canUndo, canRedo, unsaved }: SongView, { landing = true } = {}): void {
+  if (revision < get().revision) return;
   const before = eventsOf(get().song);
-  const changed = [...eventsOf(song)].filter(([id, events]) => before.get(id) !== events).map(([id]) => id);
+  const changed = landing ? [...eventsOf(song)].filter(([id, events]) => before.get(id) !== events).map(([id]) => id) : [];
   const landed = changed.length > 0 ? new Map([...get().landed, ...changed.map((id) => [id, Date.now()] as const)]) : get().landed;
   const selected = song.parts.some((p) => p.id === get().selected) ? get().selected : null;
-  set({ song, canUndo, canRedo, landed, selected, unsaved });
+  set({ song, revision, canUndo, canRedo, landed, selected, unsaved });
   currentEngine()?.setSong(song);
 }
 
 const RETRY_MS = 2500;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
-/** Busca a música. Se o servidor ainda não subiu, continua tentando, e avisa só na primeira vez. */
+/** Busca a música e o estado do servidor. Com ele fora do ar, continua tentando, e avisa só na primeira vez. */
 export async function loadStudio(): Promise<void> {
   clearTimeout(retry);
   try {
     const [view, health] = await Promise.all([api.song(), api.health()]);
-    set({ song: view.song, canUndo: view.canUndo, canRedo: view.canRedo, unsaved: view.unsaved, health, status: "ready", notice: null });
-    currentEngine()?.setSong(view.song);
+    receive(view, { landing: false });
+    // O aviso de servidor desligado sai sozinho; os outros ficam até a pessoa ler.
+    set({ health, ...(get().status === "unreachable" ? { notice: null } : {}), status: "ready" });
   } catch (error) {
     if (get().status !== "unreachable") set({ status: "unreachable", notice: errorText(error) });
+    clearTimeout(retry);
     retry = setTimeout(() => void loadStudio(), RETRY_MS);
   }
 }
 
+/** Com a aba escondida, outra aba pode ter mudado a música, ou o servidor pode ter caído. */
+export function followVisibility(): () => void {
+  const check = () => { if (document.visibilityState === "visible" && get().status !== "loading") void loadStudio(); };
+  document.addEventListener("visibilitychange", check);
+  return () => document.removeEventListener("visibilitychange", check);
+}
+
+/** Sem a chave do Gemini, o servidor não entende áudio. */
+export const needsKey = (): boolean => get().health?.brain === "offline";
+
 let commands: Promise<unknown> = Promise.resolve();
 /** Botões e controles. Um de cada vez, na ordem em que foram usados. */
 export function command(tool: ToolName, args: Record<string, unknown>): Promise<boolean> {
+  // Corrigir uma nota de cada vez não é chegada de notas novas: a faixa fica parada, e o foco onde está.
+  const landing = !(tool === "edit_notes" && (args.operation === "shift_note" || args.operation === "delete_note"));
   const run = commands.then(async () => {
     try {
-      receive(await api.command(tool, args));
+      receive(await api.command(tool, args), { landing });
       set({ notice: null });
       return true;
-    } catch (error) { set({ notice: errorText(error) }); return false; }
+    } catch (error) {
+      set({ notice: errorText(error) });
+      void loadStudio();
+      return false;
+    }
   });
   commands = run;
   return run;
 }
+/** Espera os comandos já enviados. */
+export const commandsDone = (): Promise<unknown> => commands;
 
 let entries = 0;
 const note = (entry: Omit<LogEntry, "id">) => set({ log: [...get().log, { ...entry, id: ++entries }].slice(-40) });
@@ -114,6 +139,7 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
     return response;
   } catch (error) {
     note({ ...base, say: errorText(error), actions: [], question: null, failed: true, latencyMs: null, brain: null });
+    void loadStudio();
     return null;
   } finally { set({ thinking: false }); }
 }
@@ -126,9 +152,12 @@ async function follow({ transport, actions }: TurnResponse): Promise<void> {
   else if (transport === "play" || created) { if (!get().playing) await play(); }
 }
 
-export async function play(): Promise<void> { await studioEngine().play(); }
+/** Só o estúdio toca a música: uma resposta lenta pode chegar com a pessoa já na tela de gravações. */
+const inStudio = () => currentRoute() === "estudio";
+export async function play(): Promise<void> { if (inStudio()) await studioEngine().play(); }
 export function pause(): void { currentEngine()?.pause(); }
 export async function restart(): Promise<void> {
+  if (!inStudio()) return;
   const engine = studioEngine();
   if (engine.playing) await engine.restart(); else engine.rewind();
 }

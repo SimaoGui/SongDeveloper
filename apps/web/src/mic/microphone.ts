@@ -14,9 +14,13 @@ export class Microphone {
   readonly #recorders = new Set<Block[]>();
   #memory: Block[] = [];
   #closed = false;
+  /** Chamado se o microfone sumir no meio do uso: cabo solto ou permissão retirada. */
+  onLost: (() => void) | null = null;
 
   private constructor(readonly ctx: AudioContext, readonly stream: MediaStream, readonly node: AudioWorkletNode, readonly source: MediaStreamAudioSourceNode) {
-    const settings = stream.getAudioTracks()[0]?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
+    const track = stream.getAudioTracks()[0];
+    if (track) track.onended = () => this.onLost?.();
+    const settings = track?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
     this.inputLatency = settings?.latency && settings.latency < 0.5 ? settings.latency : TYPICAL_INPUT_LATENCY;
     node.port.onmessage = ({ data }: MessageEvent<{ quadro: number; amostras: Float32Array }>) => this.#receive({ frame: data.quadro, samples: data.amostras });
   }
@@ -63,14 +67,15 @@ export class Microphone {
     this.#closed = true;
     this.source.disconnect();
     this.node.port.onmessage = null;
-    for (const track of this.stream.getTracks()) track.stop();
+    this.node.port.postMessage("parar");
+    this.node.disconnect();
+    for (const track of this.stream.getTracks()) { track.onended = null; track.stop(); }
   }
 }
 
 /** Gravação em andamento. O corte é decidido no fim, em tempo do AudioContext. */
 export class Take {
-  readonly startedAt: number;
-  constructor(readonly mic: Microphone, readonly blocks: readonly Block[], readonly detach: () => void) { this.startedAt = mic.ctx.currentTime; }
+  constructor(readonly mic: Microphone, readonly blocks: readonly Block[], readonly detach: () => void) {}
 
   /** Espera o microfone entregar o áudio até `to` e devolve o trecho, com a primeira amostra exatamente em `from`. */
   async finish(from: number, to: number): Promise<Recording> {

@@ -7,8 +7,10 @@ import { Engine } from "../audio/engine.ts";
 import { encodePcm16, toBase64 } from "../audio/wav.ts";
 import type { Microphone, Take } from "../mic/microphone.ts";
 import { rms } from "../mic/speech.ts";
-import { audioContext, openMicrophone, restMicrophone, voiceDelay } from "../state/audio.ts";
-import { saveDrumExamples } from "../state/settings.ts";
+import { MicError } from "../mic/errors.ts";
+import { audioContext, openMicrophone, restMicrophone, voiceDelay, whenMicrophoneIsLost } from "../state/audio.ts";
+import { saveDrumExamples, useSettings } from "../state/settings.ts";
+import { confirmFirst } from "../ui/Confirm.tsx";
 import { isGuided, nextMissing, referenceSong, totalBeats, type Guided } from "./script.ts";
 
 export type RecorderStep = "loading" | "ready" | "listening" | "opening" | "counting" | "recording" | "review" | "saving";
@@ -18,14 +20,14 @@ interface RecorderState {
   samples: readonly Sample[];
   current: Sample | null;
   recorded: ReadonlySet<string>;
+  /** Referências que a pessoa já ouviu nesta visita. */
+  heard: ReadonlySet<string>;
   recording: Recording | null;
   playingBack: boolean;
-  /** Cliques durante a gravação. Com caixas de som, eles vazam para o microfone. */
-  clicks: boolean;
   problem: string | null;
 }
 export const useRecorder = create<RecorderState>(() => ({
-  step: "loading", samples: [], current: null, recorded: new Set(), recording: null, playingBack: false, clicks: true, problem: null,
+  step: "loading", samples: [], current: null, recorded: new Set(), heard: new Set(), recording: null, playingBack: false, problem: null,
 }));
 const set = useRecorder.setState;
 const get = useRecorder.getState;
@@ -42,15 +44,33 @@ let playback: AudioBufferSourceNode | null = null;
 /** Volume de entrada, lido a cada quadro pela tela. */
 export const inputLevel = { value: 0 };
 
+const RETRY_MS = 2500;
+/** Cada visita à tela é uma vez nova; o que ainda vinha da anterior desiste. */
+let visit = 0;
+let attempt = 0;
+let saving: Promise<void> | null = null;
+
+/** Sem a lista do servidor não dá para saber o que já existe, e gravar poderia apagar. Por isso insiste até ela chegar. */
 export async function openRecordings(samples: readonly Sample[]): Promise<void> {
+  const mine = ++visit;
   set({ step: "loading", samples, problem: null });
-  try {
-    const recorded = new Set((await api.samples()).recorded);
-    set({ recorded, step: "ready", current: get().current ?? nextMissing(samples, recorded, null) ?? samples[0] ?? null });
-  } catch (error) { set({ step: "ready", current: get().current ?? samples[0] ?? null, problem: errorText(error) }); }
+  await saving;
+  while (mine === visit) {
+    try {
+      const recorded = new Set((await api.samples()).recorded);
+      if (mine !== visit) return;
+      // Uma gravação que ficou sem salvar continua à espera.
+      set({ recorded, problem: null, step: get().recording ? "review" : "ready", current: get().current ?? nextMissing(samples, recorded, null) ?? samples[0] ?? null });
+      return;
+    } catch (error) {
+      if (mine === visit) set({ problem: errorText(error) });
+      await new Promise((done) => setTimeout(done, RETRY_MS));
+    }
+  }
 }
 
 function stopAll(): void {
+  attempt++;
   playback?.stop();
   playback = null;
   if (take) { clearTimeout(take.limit); take.unlisten(); take.take.cancel(); take = null; restMicrophone(); }
@@ -60,14 +80,17 @@ function stopAll(): void {
 }
 
 export function closeRecordings(): void {
+  visit++;
   stopAll();
   engine?.dispose();
   engine = null;
-  set({ step: "ready", recording: null, playingBack: false, problem: null });
+  if (get().step !== "saving") set({ step: "loading", playingBack: false, problem: null });
 }
 
-export function choose(sample: Sample): void {
-  if (get().step === "saving") return;
+export async function choose(sample: Sample): Promise<void> {
+  const { step, current, recording } = get();
+  if (step === "saving" || step === "loading" || (sample === current && recording)) return;
+  if (recording && !(await confirmFirst("A gravação que você acabou de fazer ainda não foi salva. Trocar de frase joga ela fora.", "Jogar fora"))) return;
   stopAll();
   set({ current: sample, step: "ready", recording: null, playingBack: false, problem: null });
 }
@@ -78,25 +101,31 @@ export async function listenReference(sample: Guided): Promise<void> {
   e.setSong(referenceSong(sample, true));
   e.metronome = true;
   set({ step: "listening", playingBack: false, problem: null });
-  await e.play({ countIn: COUNT_IN, until: totalBeats(sample), onEnd: () => { if (get().step === "listening") set({ step: get().recording ? "review" : "ready" }); } });
+  await e.play({ countIn: COUNT_IN, until: totalBeats(sample), onEnd: () => { if (get().step === "listening") stopListening(); } });
 }
-export function stopListening(): void { stopAll(); set({ step: get().recording ? "review" : "ready" }); }
+export function stopListening(): void {
+  stopAll();
+  const { current, heard, recording } = get();
+  set({ step: recording ? "review" : "ready", heard: current ? new Set([...heard, current.id]) : heard });
+}
 
 export async function startRecording(): Promise<void> {
-  const sample = get().current;
-  if (!sample) return;
+  const { current: sample, step } = get();
+  if (!sample || (step !== "ready" && step !== "review" && step !== "listening")) return;
   stopAll();
+  const mine = attempt;
   set({ step: "opening", recording: null, playingBack: false, problem: null });
   try {
     const mic = await openMicrophone();
-    if (get().step !== "opening" || get().current !== sample) { restMicrophone(); return; }
+    if (mine !== attempt) { restMicrophone(); return; }
     let from = mic.ctx.currentTime;
     if (isGuided(sample)) {
       const e = guide();
       e.setSong(referenceSong(sample, false));
-      e.metronome = get().clicks;
+      e.metronome = useSettings.getState().headphones;
       const beats = totalBeats(sample);
       await e.play({ countIn: COUNT_IN, until: beats, onEnd: () => void finishRecording() });
+      if (mine !== attempt) return;
       // A primeira amostra é o tempo 0 como a pessoa o ouviu, com todos os atrasos descontados.
       from = e.timeOf(0)! + voiceDelay(e, mic);
     }
@@ -108,6 +137,7 @@ export async function startRecording(): Promise<void> {
     take = { take: mic.record(), mic, from, unlisten, limit };
     set({ step: isGuided(sample) ? "counting" : "recording" });
   } catch (error) {
+    if (mine !== attempt) return;
     stopAll();
     set({ step: "ready", problem: errorText(error) });
   }
@@ -118,12 +148,14 @@ export async function finishRecording(): Promise<void> {
   if (!current) return;
   take = null;
   clearTimeout(current.limit);
+  const mine = attempt;
   const guided = get().current !== null && isGuided(get().current!);
   const until = current.mic.ctx.currentTime + (guided ? TAIL_SECONDS : 0.1) + current.mic.inputLatency;
   const recording = await current.take.finish(current.from, until);
   current.unlisten();
   inputLevel.value = 0;
   restMicrophone();
+  if (mine !== attempt) return;
   engine?.pause();
   engine?.rewind();
   const quiet = rms(recording.samples) < 0.0015;
@@ -149,17 +181,38 @@ export function togglePlayback(): void {
 }
 
 export async function saveRecording(): Promise<void> {
-  const { current, recording, samples } = get();
-  if (!current || !recording) return;
+  const { current, recording, recorded, step } = get();
+  if (!current || !recording || step !== "review") return;
+  if (recorded.has(current.id) && !(await confirmFirst("Já existe uma gravação salva desta. Ao salvar esta, a antiga é apagada.", "Trocar pela nova"))) return;
+  if (get().recording !== recording) return;
   playback?.stop();
   set({ step: "saving", problem: null });
+  saving = send(current, recording);
+  await saving;
+  saving = null;
+}
+
+async function send(sample: Sample, recording: Recording): Promise<void> {
   try {
-    await api.saveSample(current.id, toBase64(encodePcm16([recording.samples], recording.sampleRate)));
-    if (current.kind === "calibracao") learnDrum(current.drum, recording);
-    const recorded = new Set([...get().recorded, current.id]);
-    set({ recorded, recording: null, step: "ready", current: nextMissing(samples, recorded, current.id) ?? current });
+    const list = await api.saveSample(sample.id, toBase64(encodePcm16([recording.samples], recording.sampleRate)));
+    if (sample.kind === "calibracao") learnDrum(sample.drum, recording);
+    const recorded = new Set(list.recorded);
+    set({ recorded, recording: null, step: "ready", current: nextMissing(get().samples, recorded, sample.id) ?? sample });
   } catch (error) { set({ step: "review", problem: errorText(error) }); }
 }
+
+// Fechar ou recarregar a página com uma gravação sem salvar: o navegador pergunta antes.
+const holdPage = (event: BeforeUnloadEvent) => event.preventDefault();
+useRecorder.subscribe(({ recording }, before) => {
+  if ((recording === null) === (before.recording === null)) return;
+  if (recording) addEventListener("beforeunload", holdPage); else removeEventListener("beforeunload", holdPage);
+});
+
+whenMicrophoneIsLost(() => {
+  if (!take) return;
+  stopAll();
+  set({ step: "ready", problem: new MicError("missing").message });
+});
 
 /** Os sons desta pessoa passam a valer também no botão Cantar, no modo Batida. */
 function learnDrum(drum: Extract<Sample, { kind: "calibracao" }>["drum"], recording: Recording): void {

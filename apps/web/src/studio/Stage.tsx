@@ -1,13 +1,15 @@
-import { loopBeats, midiToHz, pitchToMidi } from "@songdev/core";
+import { loopBeats, midiToHz, noteLabel, pitchToMidi, type Note } from "@songdev/core";
 import { useEffect, useRef } from "react";
 import { formatHz, noteParts, readPitch, TUNING_TEXT } from "../mic/pitch-text.ts";
 import { voiceTrace } from "../mic/trace.ts";
 import { currentEngine } from "../state/audio.ts";
 import { useSettings } from "../state/settings.ts";
 import { useStudio } from "../state/studio.ts";
-import { useVoice } from "../state/voice.ts";
+import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { prepareCanvas, reducedMotion, useCanvasSize, useFrame } from "../ui/hooks.ts";
+import { NotePicker } from "./NotePicker.tsx";
 import { drawStage, stageRange, type Palette, type Range } from "./stage-canvas.ts";
+import { takeActions } from "./TakeReview.tsx";
 
 const REVEAL_MS = 900;
 const INVITE_MS = 2600;
@@ -27,7 +29,11 @@ function readPalette(element: Element): Palette {
 export function Stage() {
   const step = useVoice((s) => s.step);
   const take = useVoice((s) => s.take);
+  const picked = useVoice((s) => s.picked);
   const mode = useSettings((s) => s.singMode);
+  const hasParts = useStudio((s) => s.song.parts.length > 0);
+  /** Um pedido espera o canto, e nada mais disputa a tela: o palco já abre inteiro. */
+  const awaiting = useVoice((s) => s.request !== null && !s.take) && !hasParts;
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useCanvasSize(canvas);
   const palette = useRef<Palette | null>(null);
@@ -47,6 +53,8 @@ export function Stage() {
 
   const inviting = !take && (step === "idle" || step.startsWith("opening"));
   const talking = step === "talking";
+  /** Sem ninguém cantando, o palco encolhe e dá lugar às faixas. */
+  const busy = singing || step === "analysing";
 
   useFrame(() => {
     const engine = currentEngine();
@@ -78,7 +86,7 @@ export function Stage() {
     lit.current = null;
     if (step === "counting") {
       putNote(beat !== null && beat < 0 ? String(Math.min(4, Math.ceil(-beat))) : "");
-      put(hz.current, "prepare a voz");
+      put(hz.current, mode === "batida" ? "tum, pá, ts" : "com “da” ou “ta”");
       put(tuning.current, "");
       return;
     }
@@ -93,16 +101,19 @@ export function Stage() {
       lit.current = reading.midi;
       putNote(...noteParts(reading.pitch));
       put(hz.current, `${formatHz(reading.hz)} Hz`);
-      put(tuning.current, `${reading.pitch}, ${TUNING_TEXT[reading.tuning]}`);
+      put(tuning.current, TUNING_TEXT[reading.tuning]);
       needle.current?.style.setProperty("--desvio", String(reading.cents / 50));
       needle.current?.setAttribute("data-afinado", String(reading.tuning === "afinado"));
       return;
     }
-    const last = take?.capture.notes.at(-1);
-    if (last) {
-      putNote(...noteParts(last.pitch));
-      put(hz.current, `${formatHz(last.sungHz ?? midiToHz(pitchToMidi(last.pitch)!))} Hz`);
-      put(tuning.current, `${last.pitch}, última nota`);
+    const shown = take?.capture.notes.at(picked ?? -1);
+    if (shown) {
+      putNote(...noteParts(shown.pitch));
+      const sungHz = shown.sungHz ?? midiToHz(pitchToMidi(shown.pitch)!);
+      const nearest = readPitch(sungHz).pitch;
+      put(hz.current, `${formatHz(sungHz)} Hz`);
+      // O Hz é sempre o cantado. Se a nota foi corrigida ou ajustada ao tom, os dois não batem, e é preciso dizer.
+      put(tuning.current, `${picked === null ? "última nota" : `nota ${picked + 1} de ${take!.capture.notes.length}`}${nearest === shown.pitch ? "" : `, cantada como ${noteLabel(nearest)}`}`);
       return;
     }
     putNote(step === "singing" ? "–" : "");
@@ -113,17 +124,30 @@ export function Stage() {
   const count = take ? take.capture.notes.length + take.capture.hits.length : 0;
   const summary = singing ? "Sua voz ao vivo sobre o loop." : take ? `${count} ${take.heard.mode === "batida" ? "batidas" : "notas"} captadas do seu canto.` : "Visão geral do loop. Quando você canta, a voz aparece aqui.";
   return (
-    <section className="palco" aria-label="Voz" data-passo={step} data-cantado={take ? "sim" : undefined}>
+    <section className="palco" aria-label="Voz" data-passo={step} data-cantado={take ? "sim" : undefined} data-esperando={awaiting ? "sim" : undefined} data-pequeno={hasParts && !take && !busy ? "sim" : undefined}>
       <div className="leitura" aria-hidden="true">
-        {(inviting || talking) && <span className="leitura-convite">{talking ? "Pode falar" : "Cante e veja a nota aqui"}</span>}
+        {(inviting || talking) && <span className="leitura-convite">{talking ? "Pode falar" : awaiting ? "Agora cante" : "Cante e veja a nota aqui"}</span>}
         <strong className="leitura-nota"><span ref={note} /><i><span ref={sharp} /><span ref={octave} /></i></strong>
         <span ref={hz} className="leitura-hz" />
         <span ref={needle} className="afinador" hidden={step !== "singing" || mode === "batida"}><i /></span>
         <span ref={tuning} className="leitura-afinacao" />
       </div>
-      <canvas ref={canvas} role="img" aria-label={summary} />
+      <div className="palco-tela">
+        <canvas ref={canvas} role="img" aria-label={summary} />
+        {take && take.capture.notes.length > 0 && step === "idle" && <TakeNotes take={take} picked={picked} />}
+      </div>
     </section>
   );
+}
+
+/** Uma área clicável em cima de cada nota que o canvas desenhou. */
+function TakeNotes({ take, picked }: { take: SungTake; picked: number | null }) {
+  const song = useStudio((s) => s.song);
+  const { notes } = take.capture;
+  const { low, high } = stageRange(song, voiceTrace.points, take.capture);
+  const beats = take.fit.loopBeats;
+  const place = (n: Note) => ({ left: `${(n.startBeat / beats) * 100}%`, width: `${(n.beats / beats) * 100}%`, top: `${((high - pitchToMidi(n.pitch)! + 0.5) / (high - low + 1)) * 100}%` });
+  return <NotePicker className="palco-notas" label={`${notes.length} ${notes.length === 1 ? "nota" : "notas"} do seu canto`} notes={notes} picked={picked} actions={takeActions} place={place} />;
 }
 
 const gutterOf = (element: Element): number => Number.parseFloat(getComputedStyle(element).getPropertyValue("--calha")) || 56;

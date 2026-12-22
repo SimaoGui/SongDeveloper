@@ -3,8 +3,11 @@ import { SAMPLES } from "@songdev/phase0";
 import { describe, expect, it } from "vitest";
 import { isGuided, nextMissing, referenceSong, syllableSteps, totalBeats } from "../src/gravacoes/script.ts";
 import { clickDelay } from "../src/mic/clicks.ts";
+import { receive, useStudio } from "../src/state/studio.ts";
+import { nearestNote } from "../src/studio/note-place.ts";
 import { stageRange } from "../src/studio/stage-canvas.ts";
 import { hasKey } from "../src/ui/instruments.ts";
+import { readNumber } from "../src/ui/number.ts";
 import { note, part } from "./songs.ts";
 
 describe("roteiro das gravações", () => {
@@ -50,5 +53,32 @@ describe("palco", () => {
     expect(hasKey(emptySong())).toBe(false);
     expect(hasKey({ ...emptySong(), keySet: true })).toBe(true);
     expect(hasKey({ ...emptySong(), parts: [part("piano", { notes: [note("A3", 0)] })] })).toBe(true);
+  });
+});
+
+describe("campos e cliques", () => {
+  it("campo vazio ou sem número não vira o mínimo", () => {
+    const bpm = { min: 50, max: 220 };
+    expect(["", "  ", "abc", "-"].map((text) => readNumber(text, bpm))).toEqual([null, null, null, null]);
+    expect(["128", " 90 ", "99,6", "0", "999"].map((text) => readNumber(text, bpm))).toEqual([128, 90, 100, 50, 220]);
+  });
+  it("o clique perto vale para a nota mais próxima, e longe não vale", () => {
+    const boxes = [{ left: 0, right: 20, top: 40, bottom: 48 }, { left: 30, right: 34, top: 20, bottom: 28 }];
+    expect(nearestNote(boxes, 10, 44)).toBe(0);
+    expect(nearestNote(boxes, 38, 30)).toBe(1);
+    expect(nearestNote(boxes, 120, 44)).toBeNull();
+    expect(nearestNote([], 0, 0)).toBeNull();
+  });
+});
+
+describe("respostas do servidor", () => {
+  it("uma resposta atrasada não apaga o que já está na tela", () => {
+    const view = (revision: number, bpm: number) => ({ song: { ...emptySong(), bpm }, revision, canUndo: false, canRedo: false });
+    receive(view(10, 100));
+    receive(view(12, 120));
+    receive(view(11, 110));
+    expect(useStudio.getState().song.bpm).toBe(120);
+    receive(view(12, 121));
+    expect(useStudio.getState()).toMatchObject({ revision: 12, song: { bpm: 121 } });
   });
 });

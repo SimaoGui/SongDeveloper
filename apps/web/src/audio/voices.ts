@@ -1,5 +1,5 @@
 import { midiToHz, type DrumId, type InstrumentId } from "@songdev/core";
-import { drumBuffer, toneBuffer, type ToneId } from "./tones.ts";
+import { soundBuffer, type Sound, type ToneId } from "./tones.ts";
 
 export interface NoteOn { midi: number; velocity: number; time: number; seconds: number }
 
@@ -90,7 +90,7 @@ function shape(param: AudioParam, n: NoteOn, peak: number, e: Envelope): number 
 function struck(tone: ToneId, damper: number): (b: Builder, n: NoteOn, trim: number) => Voice {
   return (b, n, trim) => {
     const source = b.ctx.createBufferSource();
-    source.buffer = toneBuffer(tone, n.midi, b.ctx.sampleRate);
+    source.buffer = soundBuffer({ tone, midi: n.midi, rate: b.ctx.sampleRate });
     const end = Math.min(n.time + source.buffer.duration, n.time + n.seconds + damper * 7);
     const amp = b.gain(trim * loudness(n.velocity));
     amp.gain.setTargetAtTime(0, n.time + n.seconds, damper);
@@ -225,7 +225,7 @@ export function playNote(ctx: BaseAudioContext, out: AudioNode, instrument: Excl
 export function playDrum(ctx: BaseAudioContext, out: AudioNode, drum: DrumId, time: number, velocity: number): Voice {
   const b = new Builder(ctx, out, time);
   const source = ctx.createBufferSource();
-  source.buffer = drumBuffer(drum, ctx.sampleRate);
+  source.buffer = soundBuffer({ drum, rate: ctx.sampleRate });
   const amp = b.gain(TRIM.drum_kit * DRUM_LEVEL[drum] * loudness(velocity));
   source.connect(amp).connect(b.gate);
   const end = time + source.buffer.duration;
@@ -233,8 +233,10 @@ export function playDrum(ctx: BaseAudioContext, out: AudioNode, drum: DrumId, ti
   return b.finish(end, drum);
 }
 
-/** Calcula os sons de uma parte antes da hora, para a primeira volta não engasgar. */
-export function warmUp(instrument: InstrumentId, event: { midi: number | null; drum: DrumId | null }, rate: number): void {
-  if (event.drum) drumBuffer(event.drum, rate);
-  else if (event.midi !== null && (instrument === "piano" || instrument === "electric_piano" || instrument === "pluck" || instrument === "bass_electric")) toneBuffer(instrument, event.midi, rate);
+const COMPUTED: ReadonlySet<InstrumentId> = new Set<ToneId>(["piano", "electric_piano", "pluck", "bass_electric"]);
+
+/** O som calculado que a nota vai pedir, ou null para os instrumentos feitos de osciladores, que nascem na hora. */
+export function soundOf(instrument: InstrumentId, { midi, drum }: { midi: number | null; drum: DrumId | null }, rate: number): Sound | null {
+  if (drum) return { drum, rate };
+  return midi !== null && COMPUTED.has(instrument) ? { tone: instrument as ToneId, midi, rate } : null;
 }

@@ -1,30 +1,40 @@
-import { ask, useVoice } from "../state/voice.ts";
+import { useRef } from "react";
+import { ask } from "../state/request.ts";
 import { useStudio } from "../state/studio.ts";
-import { Icon, type IconName } from "../ui/icons.tsx";
+import { useVoice } from "../state/voice-state.ts";
+import { Button } from "../ui/Button.tsx";
+import { useFocusHandoff } from "../ui/hooks.ts";
+import { Icon } from "../ui/icons.tsx";
+import { SINGING_TIP } from "./tips.ts";
 
-const EXAMPLES: { text: string; what: string; icon: IconName }[] = [
-  { text: "Quero um teclado base tocando assim", what: "Você canta, e o teclado toca o que você cantou.", icon: "keys" },
-  { text: "Monta uma bateria de disco pra mim", what: "A batida sai pronta e o loop começa.", icon: "drums" },
-  { text: "Cria uma linha de baixo simples", what: "Um baixo escrito para o tom da música.", icon: "bass" },
-  { text: "Coloca o andamento em 96", what: "Dá para mudar a música toda falando.", icon: "metronome" },
-];
+const FIRST = "Quero um teclado base tocando assim";
+const OTHERS = ["Monta uma bateria de disco pra mim", "Cria uma linha de baixo simples", "Coloca o andamento em 96"];
 
+/** Tela vazia: um primeiro passo, e outros pedidos de exemplo em segundo plano. */
 export function EmptyState() {
+  const idle = useVoice((s) => (s.step === "idle" || s.step === "measuring") && !s.take && !s.request);
+  return idle && <Beginning />;
+}
+
+function Beginning() {
   const busy = useStudio((s) => s.thinking || s.status !== "ready");
-  const idle = useVoice((s) => s.step === "idle" && !s.take);
-  if (!idle) return null;
+  const section = useRef<HTMLElement>(null);
+  useFocusHandoff(section, () => document.getElementById("cantar"));
   return (
-    <section className="comeco">
-      <h2>O loop está vazio. Peça o primeiro instrumento.</h2>
-      <ul>
-        {EXAMPLES.map(({ text, what, icon }) => (
-          <li key={text}>
-            <button type="button" disabled={busy} onClick={() => void ask({ text })}>
-              <Icon name={icon} size={26} /><strong>“{text}”</strong><span>{what}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+    <section className="comeco" ref={section}>
+      <div className="comeco-primeiro">
+        <h2>Comece cantando a primeira parte</h2>
+        <Button className="grande principal" off={busy} onClick={() => void ask({ text: FIRST })}>
+          <Icon name="keys" size={28} /><span><strong>“{FIRST}”</strong><small>Clique aqui, e depois em Cantar.</small></span>
+        </Button>
+        <p>O teclado toca o que você cantar. {SINGING_TIP.melodia}.</p>
+      </div>
+      <div className="comeco-outros">
+        <p>Não quer cantar agora? Peça pronto:</p>
+        <ul>
+          {OTHERS.map((text) => <li key={text}><Button className="exemplo" off={busy} onClick={() => void ask({ text })}>“{text}”</Button></li>)}
+        </ul>
+      </div>
     </section>
   );
 }

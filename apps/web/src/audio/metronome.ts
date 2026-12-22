@@ -29,4 +29,6 @@ export class Metronome {
     for (const { osc } of this.#live) osc.stop();
     this.#live = [];
   }
+
+  disconnect(): void { this.#out.disconnect(); }
 }

@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import {
   applyCommand, commit, emptySong, isSongCommand, parseCommand, redo, startHistory, TurnRequestSchema, undo,
-  type ActionResult, type Capture, type TurnResponse,
+  type ActionResult, type BrainKind, type Capture, type SongView, type TurnResponse,
 } from "@songdev/core";
 
 /**
@@ -9,19 +9,28 @@ import {
  * Entende meia dúzia de frases. Uso: node --import tsx test/e2e/fake-api.ts <porta>
  */
 let history = startHistory(emptySong());
+/** Como no servidor de verdade: começa no relógio, para continuar crescendo depois de reiniciar. */
+let revision = Date.now();
 let parts = 0;
 const recorded = new Map<string, number>();
 let failNext = false;
 let unsaved = false;
+let turnDelayMs = 0;
+let brain: BrainKind = "helium";
 
 interface Call { tool: string; args: unknown }
+
+const view = (): SongView => ({
+  song: history.present, revision, canUndo: history.past.length > 0, canRedo: history.future.length > 0, ...(unsaved ? { unsaved: true as const } : {}),
+});
 
 function run(calls: Call[], capture?: Capture): TurnResponse | { status: number; error: string } {
   const actions: ActionResult[] = [];
   let song = history.present;
   let transport: TurnResponse["transport"];
   let question: string | undefined;
-  let needsCapture = false;
+  let needsCapture: TurnResponse["needsCapture"];
+  const before = history;
   for (const { tool, args } of calls) {
     const parsed = parseCommand(tool, args);
     if (!parsed.ok) return { status: 400, error: parsed.error };
@@ -41,10 +50,11 @@ function run(calls: Call[], capture?: Capture): TurnResponse | { status: number;
     else { question = command.args.question; needsCapture = command.args.needs_capture; }
   }
   history = commit(history, song);
+  if (history !== before) revision++;
   return {
-    song: history.present, canUndo: history.past.length > 0, canRedo: history.future.length > 0, actions,
-    say: actions.map((a) => a.message).join(" ") || question || "Certo.", brain: "offline", latencyMs: 12,
-    ...(unsaved ? { unsaved: true as const } : {}), ...(transport ? { transport } : {}), ...(question ? { question } : {}), ...(needsCapture ? { needsCapture } : {}),
+    ...view(), actions,
+    say: actions.map((a) => a.message).join(" ") || question || "Certo.", brain, latencyMs: 12,
+    ...(transport ? { transport } : {}), ...(question ? { question } : {}), ...(needsCapture ? { needsCapture } : {}),
   };
 }
 
@@ -53,7 +63,7 @@ function understand(text: string, capture?: Capture): Call[] {
   if (bpm) return [{ tool: "set_song", args: { bpm: Number(bpm) } }];
   if (/desfaz/i.test(text)) return [{ tool: "history", args: { action: "undo" } }];
   const has = Boolean(capture && capture.notes.length + capture.hits.length > 0);
-  if (/assim/i.test(text) && !has) return [{ tool: "ask_user", args: { question: "Canta como você quer.", needs_capture: true } }];
+  if (/assim/i.test(text) && !has) return [{ tool: "ask_user", args: { question: "Mostra como você quer.", needs_capture: /bateria|batida/i.test(text) ? "beat" : "melody" } }];
   if (/bateria/i.test(text)) {
     const hits = Array.from({ length: 32 }, (_, i) => ({ drum: "hihat_closed", startBeat: i / 2, velocity: i % 2 ? 0.8 : 0.55 }))
       .concat(Array.from({ length: 16 }, (_, i) => ({ drum: "kick", startBeat: i, velocity: 0.9 })))
@@ -62,7 +72,7 @@ function understand(text: string, capture?: Capture): Call[] {
   }
   if (/baixo/i.test(text)) {
     const notes = ["A1", "A2", "F1", "F2", "C2", "C3", "G1", "G2"].flatMap((pitch, i) => [0, 1].map((k) => ({ pitch, startBeat: i * 2 + k, beats: 0.5, velocity: 0.85 })));
-    return [{ tool: "add_part", args: { name: "baixo", instrument: "bass_synth", events_from: "written", notes } }];
+    return [{ tool: "add_part", args: { name: "baixo", instrument: "bass_synth", events_from: has ? "captured" : "written", notes } }];
   }
   const instrument = /cordas/i.test(text) ? "strings" : /[oó]rg[aã]o/i.test(text) ? "organ" : "electric_piano";
   const chords = [["A3", "C4", "E4"], ["F3", "A3", "C4"], ["C4", "E4", "G4"], ["G3", "B3", "D4"]];
@@ -78,19 +88,21 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
 
 async function route(request: IncomingMessage): Promise<{ status?: number; json: unknown }> {
   const url = `${request.method} ${request.url}`;
-  if (url === "GET /api/health") return { json: { ok: true, brain: "offline", model: null } };
-  if (url === "GET /api/song") return { json: { song: history.present, canUndo: history.past.length > 0, canRedo: history.future.length > 0 } };
+  if (url === "GET /api/health") return { json: { ok: true, brain, model: brain === "helium" ? "de-mentira" : null } };
+  if (url === "GET /api/song") return { json: view() };
   if (url === "GET /api/samples") return { json: { recorded: [...recorded.keys()] } };
   const data = await body(request);
   if (url === "POST /api/samples") {
     recorded.set(String(data.id), Buffer.from(String(data.wavBase64), "base64").length);
     return { json: { recorded: [...recorded.keys()] } };
   }
-  // Só para os testes: zera tudo ou faz o próximo pedido falhar.
+  // Só para os testes: zera tudo, faz o próximo pedido falhar ou atrasa as conversas.
   if (url === "POST /api/_teste") {
-    if (data.reset) { history = startHistory(emptySong()); parts = 0; recorded.clear(); }
+    if (data.reset) { history = startHistory(emptySong()); revision++; parts = 0; recorded.clear(); }
     failNext = Boolean(data.failNext);
     unsaved = Boolean(data.unsaved);
+    turnDelayMs = Number(data.turnDelayMs ?? 0);
+    brain = data.keyless ? "offline" : "helium";
     return { json: {} };
   }
   if (failNext) { failNext = false; return { status: 502, json: { error: "O Helium não respondeu. A música continua como estava." } }; }
@@ -99,7 +111,10 @@ async function route(request: IncomingMessage): Promise<{ status?: number; json:
   else if (url === "POST /api/turn") {
     const turn = TurnRequestSchema.safeParse(data);
     if (!turn.success) return { status: 400, json: { error: turn.error.message } };
-    result = run(understand(turn.data.text ?? (turn.data.capture ? "teclado base" : "teclado assim"), turn.data.capture), turn.data.capture);
+    const reply = run(understand(turn.data.text ?? (turn.data.capture ? "teclado base" : "teclado assim"), turn.data.capture), turn.data.capture);
+    // A música já mudou; só a resposta demora, como em uma rede lenta.
+    await new Promise((done) => setTimeout(done, turnDelayMs));
+    result = reply;
   } else return { status: 404, json: { error: "rota desconhecida" } };
   return "error" in result ? { status: result.status, json: { error: result.error } } : { json: result };
 }

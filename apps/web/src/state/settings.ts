@@ -4,8 +4,15 @@ import { create } from "zustand";
 import type { SingMode } from "../mic/analyse.ts";
 
 const KEY = "songdeveloper.ajustes";
-interface Saved { latencyMs: number; singMode: SingMode; strength: number; drumProfile: DrumProfile | null }
-const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, drumProfile: null };
+interface Saved {
+  latencyMs: number;
+  singMode: SingMode;
+  strength: number;
+  drumProfile: DrumProfile | null;
+  /** Só com fone dá para tocar cliques durante uma gravação de teste: pelas caixas, eles entram no microfone. */
+  headphones: boolean;
+}
+const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, drumProfile: null, headphones: false };
 export const LATENCY_RANGE = { min: -150, max: 300 } as const;
 
 function load(): Saved {
@@ -15,6 +22,7 @@ function load(): Saved {
       latencyMs: Number.isFinite(saved.latencyMs) ? Math.min(LATENCY_RANGE.max, Math.max(LATENCY_RANGE.min, saved.latencyMs!)) : DEFAULTS.latencyMs,
       singMode: saved.singMode === "batida" ? "batida" : "melodia",
       strength: Number.isFinite(saved.strength) ? Math.min(1, Math.max(0, saved.strength!)) : DEFAULTS.strength,
+      headphones: saved.headphones === true,
       drumProfile: saved.drumProfile?.version === 1 && Array.isArray(saved.drumProfile.examples) ? saved.drumProfile : null,
     };
   } catch { return DEFAULTS; }

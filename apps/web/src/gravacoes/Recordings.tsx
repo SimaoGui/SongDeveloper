@@ -10,10 +10,11 @@ const nameOf = (s: Sample) => (s.kind === "pedido" ? s.phrase : s.title);
 
 /** Fase 0: gravações guiadas para medir se a voz vira nota com precisão. */
 export function Recordings() {
-  const { samples, current, recorded, step } = useRecorder();
+  const { samples, current, recorded, step, problem } = useRecorder();
   useEffect(() => { void openRecordings(SAMPLES); return closeRecordings; }, []);
   const done = samples.filter((s) => recorded.has(s.id)).length;
-  const complete = samples.length > 0 && done === samples.length;
+  const loading = step === "loading";
+  const complete = !loading && done === samples.length;
 
   return (
     <div className="gravacoes">
@@ -23,8 +24,8 @@ export function Recordings() {
           <h1>Gravações de teste</h1>
           <p>{complete ? "Tudo gravado. Obrigado! Dá para refazer qualquer uma." : "Servem para medir se a sua voz vira a nota certa. Use fone, em um lugar quieto. Pode parar e continuar depois."}</p>
           <div className="progresso">
-            <progress max={samples.length || 1} value={done} aria-label="Gravações prontas" />
-            <span>{done} de {samples.length}</span>
+            <progress max={samples.length || 1} value={loading ? 0 : done} aria-label="Gravações prontas" />
+            <span>{loading ? "…" : `${done} de ${samples.length}`}</span>
           </div>
         </div>
         <nav className="roteiro" aria-label="Lista de gravações">
@@ -36,7 +37,7 @@ export function Recordings() {
                 <ol>
                   {items.map((s, i) => (
                     <li key={s.id}>
-                      <button type="button" aria-current={current?.id === s.id ? "true" : undefined} data-gravada={recorded.has(s.id) ? "sim" : undefined} disabled={step === "saving"} onClick={() => choose(s)} aria-label={`${i + 1}. ${nameOf(s)}${recorded.has(s.id) ? " (gravada)" : ""}`} title={nameOf(s)}>
+                      <button type="button" aria-current={current?.id === s.id ? "true" : undefined} data-gravada={recorded.has(s.id) ? "sim" : undefined} disabled={step === "saving" || loading} onClick={() => void choose(s)} aria-label={`${i + 1}. ${nameOf(s)}${recorded.has(s.id) ? " (gravada)" : ""}`} title={nameOf(s)}>
                         {recorded.has(s.id) ? <Icon name="check" size={18} /> : i + 1}
                       </button>
                     </li>
@@ -46,7 +47,13 @@ export function Recordings() {
             );
           })}
         </nav>
-        {current && step !== "loading" && <SamplePanel key={current.id} sample={current} again={recorded.has(current.id)} />}
+        {loading && (
+          <div className="amostra" role="status">
+            <h2>Buscando o que já foi gravado…</h2>
+            {problem && <p className="aviso"><span>{problem} Sem essa lista, gravar poderia apagar uma gravação pronta. Tento de novo sozinho.</span></p>}
+          </div>
+        )}
+        {current && !loading && <SamplePanel key={current.id} sample={current} again={recorded.has(current.id)} />}
       </main>
     </div>
   );

@@ -22,4 +22,6 @@ export function noteParts(pitch: string): [name: string, sharp: string, octave: 
   return [name, sharp, octave];
 }
 export const TUNING_TEXT: Record<PitchReading["tuning"], string> = { afinado: "afinado", grave: "um pouco grave", agudo: "um pouco agudo" };
-export const formatHz = (hz: number): string => hz.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// Um formatador só: toLocaleString cria um a cada chamada, e a tela escreve o Hz a cada quadro.
+const HZ = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const formatHz = (hz: number): string => HZ.format(hz);

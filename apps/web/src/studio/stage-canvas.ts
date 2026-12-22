@@ -216,7 +216,7 @@ function capturedNotes(c: CanvasRenderingContext2D, s: Scene, p: Palette, x: (b:
     const label = noteLabel(n.pitch);
     const detail = n.sungHz ? `${label} ${formatHz(n.sungHz)}` : label;
     c.globalAlpha = grown;
-    c.fillText(c.measureText(detail).width < full ? detail : label, left + 1, top - 6);
+    c.fillText(c.measureText(detail).width < full ? detail : label, left + 1, top - 10);
   });
   c.globalAlpha = 1;
   c.fill(blocks);

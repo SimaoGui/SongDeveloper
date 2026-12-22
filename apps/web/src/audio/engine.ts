@@ -2,9 +2,11 @@ import { loopBeats, type Part, type Song } from "@songdev/core";
 import { dbToGain, MASTER_LATENCY } from "./effects.ts";
 import { Metronome } from "./metronome.ts";
 import { Mixer, type Mix, type SampleSource } from "./mixer.ts";
+import { prepareSounds } from "./prepare.ts";
 import { createTicker, type Ticker } from "./ticker.ts";
 import { loopContent, Timeline, type Position } from "./timeline.ts";
-import { warmUp } from "./voices.ts";
+import type { Sound } from "./tones.ts";
+import { soundOf } from "./voices.ts";
 
 /** Quanto a música abaixa enquanto alguém usa o microfone. */
 export type Duck = "none" | "singing" | "speaking";
@@ -24,6 +26,8 @@ const HORIZON = 0.15;
 const HIDDEN_HORIZON = 1;
 const LATE_LIMIT = 0.06;
 const LEAD = 0.07;
+/** Quanto o Tocar espera por sons ainda não calculados, antes de começar assim mesmo. */
+const PATIENCE_MS = 300;
 
 /** Toca a música em tempo real. A tela pergunta a posição; ninguém conta batidas por fora. */
 export class Engine {
@@ -41,7 +45,8 @@ export class Engine {
   #limit: { beat: number; onEnd: (() => void) | undefined } | null = null;
   #pending = new Set<string>();
   #signatures = new Map<string, string>();
-  #warm = 0;
+  /** Cresce a cada play e pause: um play que ainda esperava o áudio acordar perde a vez. */
+  #turn = 0;
   /** Cliques pedidos pela pessoa. */
   metronome = false;
   /** Cliques obrigatórios enquanto alguém canta sem bateria para se guiar. */
@@ -75,6 +80,13 @@ export class Engine {
     this.#extra = part;
     this.#leaving = null;
     this.#apply();
+    if (part) void this.#joinNow(part);
+  }
+
+  /** A prévia entra no ponto em que o loop está; só as partes de verdade esperam a próxima volta. */
+  async #joinNow(part: Part): Promise<void> {
+    await prepareSounds(this.#sounds([part]));
+    if (this.#extra === part) this.#timeline?.setLane(part.id, loopContent(this.#heard).lanes.get(part.id) ?? []);
   }
 
   retirePreview(): void {
@@ -92,10 +104,11 @@ export class Engine {
 
   #apply(): void {
     const song = this.#heard;
+    this.#resumeAt %= loopBeats(song);
     this.mixer.sync(this.#with(this.#extra ?? this.#leaving));
     const before = this.#signatures;
     this.#signatures = new Map(song.parts.map((p) => [p.id, JSON.stringify([p.notes, p.hits, song.loopBars])]));
-    this.#warmUp(song);
+    void prepareSounds(this.#sounds(song.parts));
     if (!this.#timeline) { this.#pending = new Set(); return; }
     this.#timeline.drop([...before.keys()].filter((id) => !this.#signatures.has(id) && id !== this.#leaving?.id));
     this.#timeline.setBpm(song.bpm);
@@ -105,31 +118,32 @@ export class Engine {
     this.#changed();
   }
 
-  /** Um som por vez, nos intervalos, para não travar a tela. */
-  #warmUp(song: Song): void {
-    const turn = ++this.#warm;
-    const seen = new Set<string>();
-    const jobs = song.parts.flatMap((p) => [
-      ...p.hits.map((h) => ({ instrument: p.instrument, midi: null, drum: h.drum })),
-      ...(loopContent({ ...song, parts: [p] }).lanes.get(p.id) ?? []).filter((e) => e.midi !== null).map((e) => ({ instrument: p.instrument, midi: e.midi, drum: null })),
-    ]).filter((job) => { const key = `${job.instrument}/${job.midi}/${job.drum}`; return !seen.has(key) && seen.add(key); });
-    const next = () => {
-      const job = jobs.shift();
-      if (!job || turn !== this.#warm) return;
-      warmUp(job.instrument, job, this.ctx.sampleRate);
-      setTimeout(next);
-    };
-    setTimeout(next);
+  /** Os sons calculados que estas partes usam. */
+  #sounds(parts: readonly Part[]): Sound[] {
+    return [...loopContent({ ...this.#song, parts: [...parts] }).lanes].flatMap(([id, events]) => {
+      const { instrument } = parts.find((p) => p.id === id)!;
+      return events.map((event) => soundOf(instrument, event, this.ctx.sampleRate)).filter((sound) => sound !== null);
+    });
   }
 
   preview(partId: string, mix: Partial<Mix>): void { this.mixer.preview(partId, mix); }
+
+  /** Toca uma nota avulsa com o som da parte, para conferir uma correção. */
+  async audition(partId: string, midi: number): Promise<void> {
+    await this.ctx.resume();
+    this.mixer.play({ partId, midi, drum: null, velocity: 0.85, startBeat: 0, beats: 0, time: this.ctx.currentTime + 0.01, seconds: 0.45 });
+  }
 
   duck(level: Duck): void {
     this.#music.gain.setTargetAtTime(DUCK_GAIN[level], this.ctx.currentTime, level === "none" ? 0.12 : 0.05);
   }
 
   async play({ from, countIn = 0, until, onEnd }: PlayOptions = {}): Promise<void> {
+    const turn = ++this.#turn;
+    const ready = prepareSounds(this.#sounds(this.#heard.parts));
     await this.ctx.resume();
+    await Promise.race([ready, new Promise((done) => setTimeout(done, PATIENCE_MS))]);
+    if (turn !== this.#turn) return;
     this.#halt();
     const start = countIn > 0 ? -countIn : (from ?? this.#resumeAt) % loopBeats(this.#song);
     this.#limit = until === undefined ? null : { beat: until, onEnd };
@@ -143,6 +157,7 @@ export class Engine {
   restart(): Promise<void> { return this.play({ from: 0 }); }
 
   pause(): void {
+    this.#turn++;
     if (!this.#timeline) return;
     this.#resumeAt = Math.max(0, this.position()?.beat ?? 0);
     this.#halt();
@@ -186,14 +201,23 @@ export class Engine {
 
   /** O que está soando agora. */
   position(): Position | null { return this.positionHeardAt(this.ctx.currentTime); }
-  positionHeardAt(contextTime: number): Position | null { return this.#timeline?.positionAt(contextTime - this.outputDelay) ?? null; }
+  positionHeardAt(contextTime: number): Position | null { return this.scheduledPositionAt(contextTime - this.outputDelay); }
   /** Posição do loop em um instante agendado, sem descontar o atraso da saída. */
-  scheduledPositionAt(contextTime: number): Position | null { return this.#timeline?.positionAt(contextTime) ?? null; }
+  scheduledPositionAt(contextTime: number): Position | null {
+    const position = this.#timeline?.positionAt(contextTime);
+    if (!position) return null;
+    // Logo depois de encurtar o loop, a volta antiga ainda é mais longa que o que está na tela.
+    const beats = loopBeats(this.#song);
+    return position.beat < beats ? position : { ...position, beat: position.beat % beats };
+  }
   timeOf(absoluteBeat: number): number | null { return this.#timeline?.timeOf(absoluteBeat) ?? null; }
   get restingBeat(): number { return this.#resumeAt; }
 
   dispose(): void {
+    this.#turn++;
     this.#halt();
+    this.#ticker.dispose();
+    this.#metronome.disconnect();
     this.#listeners.clear();
     this.#music.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
     setTimeout(() => this.#music.disconnect(), 300);

@@ -5,6 +5,7 @@ import { setSampledSounds } from "../state/samples.ts";
 import { useStudio, type SamplesState } from "../state/studio.ts";
 import { errorText } from "../api/client.ts";
 import { Icon } from "../ui/icons.tsx";
+import { NumberField } from "../ui/NumberField.tsx";
 
 const SAMPLES_TEXT: Record<SamplesState, string> = {
   off: "Troca piano, teclado, cordas e baixos por gravações de instrumentos reais, baixadas da internet.",
@@ -42,7 +43,7 @@ export function Settings({ ref }: { ref: RefObject<HTMLDialogElement | null> }) 
         <div className="atraso">
           <label htmlFor="atraso-ms"><strong>Ajuste de atraso</strong></label>
           <span className="campo">
-            <input id="atraso-ms" type="number" min={LATENCY_RANGE.min} max={LATENCY_RANGE.max} step={5} value={latencyMs} onChange={(e) => setLatency(Number(e.target.value))} />
+            <NumberField id="atraso-ms" value={latencyMs} min={LATENCY_RANGE.min} max={LATENCY_RANGE.max} step={5} onCommit={setLatency} />
             <span>ms</span>
           </span>
           <small>Se o que você canta entra atrasado no loop, aumente. Se entra adiantado, diminua.</small>

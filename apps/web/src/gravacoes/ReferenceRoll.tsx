@@ -1,4 +1,4 @@
-import { noteLabel, pitchToMidi } from "@songdev/core";
+import { midiToPitch, noteLabel, pitchToMidi } from "@songdev/core";
 import { DRUM_LABELS, DRUM_ORDER } from "../ui/instruments.ts";
 import { syllableSteps, totalBeats, type Guided } from "./script.ts";
 
@@ -9,10 +9,15 @@ export function ReferenceRoll({ sample }: { sample: Guided }) {
   if (sample.kind === "melodia") {
     const midis = sample.notes.map((n) => pitchToMidi(n.pitch)!);
     const high = Math.max(...midis), span = Math.max(7, high - Math.min(...midis)) + 1;
+    const top = (midi: number) => `${((high - midi) / span) * 100}%`;
     return (
-      <div className="referencia" style={{ "--batidas": beats }} role="img" aria-label={`Notas: ${sample.notes.map((n) => noteLabel(n.pitch)).join(", ")}`}>
-        {sample.notes.map((n, i) => <i key={i} className="ref-nota" style={{ left: left(n.startBeat), width: left(n.beats), top: `${((high - midis[i]!) / span) * 100}%` }}>{noteLabel(n.pitch)}</i>)}
-        <b className="agora" />
+      <div className="ref-moldura" role="img" aria-label={`Notas: ${sample.notes.map((n) => noteLabel(n.pitch)).join(", ")}`} style={{ "--altura": `${100 / span}%` }}>
+        {/* O nome de cada altura fica ao lado: dentro de uma nota curta ele sairia cortado. */}
+        <div className="ref-nomes">{[...new Set(midis)].map((midi) => <i key={midi} style={{ top: top(midi) }}>{noteLabel(midiToPitch(midi))}</i>)}</div>
+        <div className="referencia" style={{ "--batidas": beats }}>
+          {sample.notes.map((n, i) => <i key={i} className="ref-nota" style={{ left: left(n.startBeat), width: left(n.beats), top: top(midis[i]!) }}><span>{noteLabel(n.pitch)}</span></i>)}
+          <b className="agora" />
+        </div>
       </div>
     );
   }

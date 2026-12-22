@@ -224,18 +224,27 @@ export const DRUM_TONES: Record<DrumId, (rate: number) => Samples> = {
 const cache = new Map<string, AudioBuffer>();
 const CACHE_LIMIT = 160;
 
-function cached(key: string, rate: number, render: () => Samples): AudioBuffer {
-  let buffer = cache.get(key);
-  if (buffer) cache.delete(key);
-  else {
-    const samples = render();
-    buffer = new AudioBuffer({ length: samples.length, sampleRate: rate, numberOfChannels: 1 });
-    buffer.copyToChannel(samples, 0);
-  }
-  cache.set(key, buffer);
+/** Um som calculado: nota de um instrumento, ou peça da bateria. */
+export type Sound = { tone: ToneId; midi: number; rate: number } | { drum: DrumId; rate: number };
+export const soundKey = (sound: Sound): string => ("drum" in sound ? `${sound.drum}/${sound.rate}` : `${sound.tone}/${sound.midi}/${sound.rate}`);
+export const renderSound = (sound: Sound): Samples => ("drum" in sound ? DRUM_TONES[sound.drum](sound.rate) : TONES[sound.tone](sound.midi, sound.rate));
+
+export const hasSound = (sound: Sound): boolean => cache.has(soundKey(sound));
+export function storeSound(sound: Sound, samples: Samples): AudioBuffer {
+  const buffer = new AudioBuffer({ length: samples.length, sampleRate: sound.rate, numberOfChannels: 1 });
+  buffer.copyToChannel(samples, 0);
+  cache.set(soundKey(sound), buffer);
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
   return buffer;
 }
 
-export const toneBuffer = (id: ToneId, midi: number, rate: number): AudioBuffer => cached(`${id}/${midi}/${rate}`, rate, () => TONES[id](midi, rate));
-export const drumBuffer = (id: DrumId, rate: number): AudioBuffer => cached(`${id}/${rate}`, rate, () => DRUM_TONES[id](rate));
+/** O som pronto do cache. Se ninguém o preparou, calcula aqui mesmo, o que segura a tela por alguns milésimos. */
+export function soundBuffer(sound: Sound): AudioBuffer {
+  const key = soundKey(sound);
+  const buffer = cache.get(key);
+  if (!buffer) return storeSound(sound, renderSound(sound));
+  // Vai para o fim da fila: sai primeiro quem está há mais tempo sem uso.
+  cache.delete(key);
+  cache.set(key, buffer);
+  return buffer;
+}

@@ -1,8 +1,14 @@
 import { useEffect } from "react";
-import { cancelVoice, pressTalk, releaseTalk, useVoice } from "../state/voice.ts";
+import { needsKey } from "../state/studio.ts";
+import { cancelVoice, pressTalk, releaseTalk } from "../state/voice.ts";
+import { useVoice } from "../state/voice-state.ts";
 
-const TYPES = "input:not([type=range]), textarea, select, [contenteditable]";
-const PRESSES = "button, a[href], summary, input[type=range]";
+const TYPES = "input:not([type=range], [type=radio], [type=checkbox]), textarea, [contenteditable]";
+const PRESSES = "button, a[href], summary, select, input";
+
+/** Em campo de texto o Espaço escreve. Mas uma caixa vazia não começa com espaço: logo depois de enviar um pedido, ele fala. */
+const writes = (field: Element | null | undefined): boolean =>
+  Boolean(field) && !(field instanceof HTMLInputElement && field.id === "pedido" && field.value === "" && !needsKey());
 
 /**
  * Segurar Espaço fala, em qualquer lugar da tela.
@@ -18,8 +24,9 @@ export function useTalkKey(): void {
       if (event.key === "Escape" && useVoice.getState().step !== "idle") { talking = false; cancelVoice(); return; }
       if (event.code !== "Space" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const target = event.target as Element | null;
-      if (target?.closest(TYPES) || target?.closest("dialog")) return;
-      if (byKeyboard && target?.closest(PRESSES)) return;
+      const field = target?.closest(TYPES);
+      if (writes(field) || target?.closest("dialog")) return;
+      if (byKeyboard && !field && target?.closest(PRESSES)) return;
       event.preventDefault();
       if (event.repeat || talking) return;
       talking = true;

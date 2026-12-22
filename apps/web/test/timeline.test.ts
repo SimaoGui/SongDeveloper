@@ -75,18 +75,45 @@ describe("loop", () => {
     expect(events.filter((e) => e.partId === "bateria")).toHaveLength(16);
   });
 
-  it("muda o tamanho do loop na virada e apaga uma parte na hora", () => {
+  it("aumenta o loop na virada e apaga uma parte na hora", () => {
     const song = threeParts();
-    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(song));
+    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent({ ...song, loopBars: 1 }));
     let step = 0;
     const events = run(timeline, 0, 20, (now) => {
-      if (step === 0 && now > 1) { step = 1; timeline.queue(loopContent({ ...song, loopBars: 1 })); }
+      if (step === 0 && now > 1) { step = 1; timeline.queue(loopContent(song)); }
       if (step === 1 && now > 10.2) { step = 2; timeline.drop(["bateria"]); }
     });
-    const downbeats = events.filter((e) => e.partId === "teclado" && e.startBeat === 0).map((e) => e.time);
-    expect(downbeats).toEqual([0, 8, 10, 12, 14, 16, 18, 20]);
+    expect(events.filter((e) => e.partId === "teclado" && e.startBeat === 0).map((e) => e.time)).toEqual([0, 2, 10, 18]);
     expect(events.filter((e) => e.partId === "bateria").at(-1)!.time).toBeLessThan(10.5);
-    expect(timeline.positionAt(19)).toEqual({ beat: 2, loopBeats: 4, pass: 6 });
+    expect(timeline.positionAt(19)).toEqual({ beat: 2, loopBeats: 16, pass: 3 });
+  });
+
+  it("ao encurtar o loop, vira no próximo múltiplo do tamanho novo, sem notas do trecho que saiu", () => {
+    const song = threeParts();
+    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(song));
+    let queued = false;
+    const events = run(timeline, 0, 8, (now) => {
+      if (queued || now < 1) return;
+      queued = true;
+      timeline.queue(loopContent({ ...song, loopBars: 1 }));
+    });
+    const kicks = events.filter((e) => e.partId === "bateria" && e.startBeat === 0).map((e) => e.time);
+    expect(kicks).toEqual([0, 2, 4, 6, 8]);
+    expect(events.every((e) => e.startBeat < 4)).toBe(true);
+  });
+
+  it("troca as notas de uma parte no meio da volta, só para o que ainda não tocou", () => {
+    const song = threeParts();
+    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(song));
+    let swapped = false;
+    const events = run(timeline, 0, 7, (now) => {
+      if (swapped || now < 3) return;
+      swapped = true;
+      const only = loopContent({ ...song, parts: [part("bass_synth", { id: "baixo", notes: [note("C2", 0), note("D2", 10)] })] });
+      timeline.setLane("baixo", only.lanes.get("baixo")!);
+    });
+    expect(events.filter((e) => e.partId === "baixo").map((e) => [e.time, e.midi])).toEqual([[0, 33], [5, 38]]);
+    expect(events.filter((e) => e.partId === "bateria")).toHaveLength(15);
   });
 
   it("conta a entrada antes do tempo 0, sem tocar a música", () => {

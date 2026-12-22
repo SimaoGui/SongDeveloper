@@ -28,7 +28,7 @@ export const api = {
   command: (tool: string, args: unknown) => call<TurnResponse>("command", { tool, args }),
   turn: (request: TurnRequest) => call<TurnResponse>("turn", request, 90_000),
   samples: () => call<SampleList>("samples"),
-  saveSample: (id: string, wavBase64: string) => call<unknown>("samples", { id, wavBase64 }, 30_000),
+  saveSample: (id: string, wavBase64: string) => call<SampleList>("samples", { id, wavBase64 }, 30_000),
 };
 
 export const errorText = (error: unknown): string =>

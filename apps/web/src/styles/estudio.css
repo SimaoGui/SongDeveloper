@@ -17,11 +17,19 @@
 .mesa:has(.conversa) { grid-template-columns: minmax(0, 1fr) 300px; }
 .linha-do-tempo { min-width: 0; }
 
-.palco { display: grid; grid-template-columns: var(--ficha) minmax(0, 1fr); height: clamp(230px, 34vh, 330px); background: var(--palco); border-block: 1px solid var(--linha); transition: height 0.35s ease-out; }
+.palco { display: grid; grid-template-columns: var(--ficha) minmax(0, 1fr); height: clamp(210px, 32vh, 330px); background: var(--palco); border-block: 1px solid var(--linha); transition: height 0.35s ease-out; }
 /* Cantando, a voz toma a tela: tem que dar para ler de longe. */
-.palco:is([data-passo="singing"], [data-passo="counting"], [data-passo="analysing"]) { height: clamp(260px, 52vh, 560px); }
-.palco[data-cantado] { height: clamp(250px, 42vh, 460px); }
-.palco canvas { width: 100%; height: 100%; display: block; min-width: 0; min-height: 0; }
+.palco:is([data-passo="singing"], [data-passo="counting"], [data-passo="analysing"], [data-esperando]) { height: clamp(260px, 52vh, 560px); }
+.palco[data-esperando] .leitura-convite { color: var(--voz); }
+.palco[data-cantado] { height: clamp(230px, 40vh, 460px); }
+/* Com a música montada e ninguém cantando, o espaço é das faixas. */
+.palco[data-pequeno] { height: clamp(104px, 17vh, 190px); }
+.palco-tela { position: relative; min-width: 0; min-height: 0; }
+.palco canvas { width: 100%; height: 100%; display: block; }
+.palco-notas { position: absolute; inset: 0 0 0 var(--calha); }
+.palco-notas .nota { height: 22px; margin-top: -11px; min-width: 8px; background: none; border: 0; border-radius: 5px; }
+.palco-notas .nota:hover { box-shadow: 0 0 0 2px rgb(236 242 234 / 0.45); }
+.palco-notas .nota[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--texto); }
 .leitura { display: grid; align-content: center; justify-items: start; padding-left: 20px; min-width: 0; font-family: var(--mono); color: var(--texto-calmo); }
 .leitura-nota { font-size: 7.6rem; line-height: 0.95; font-weight: 500; letter-spacing: -0.06em; }
 .leitura-nota { display: flex; align-items: stretch; }
@@ -32,6 +40,7 @@
 .leitura-afinacao { font-family: "Instrument Sans Variable", sans-serif; font-size: 1.1rem; min-height: 1.4em; }
 .palco:is([data-passo="singing"], [data-passo="counting"], [data-cantado]) .leitura-nota,
 .palco[data-passo="singing"] .leitura-hz { color: var(--voz); }
+.palco[data-pequeno] .leitura-convite { font-size: 1.45rem; max-width: 12ch; }
 .palco:is([data-passo="singing"], [data-cantado]) .leitura-hz { font-size: 2.5rem; letter-spacing: -0.06em; line-height: 1.25; }
 .palco[data-passo="counting"] .leitura-nota { font-size: 11rem; }
 .palco[data-passo="singing"] .leitura-afinacao { color: var(--texto); }
@@ -42,15 +51,24 @@
 .afinador[data-afinado="true"] i { background: var(--voz); height: 18px; }
 
 /* ---------- Conferir o canto ---------- */
-.conferir { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; padding: 14px 20px; background: var(--palco); border-bottom: 1px solid var(--linha); }
+.conferir { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px 28px; padding: 14px 20px; background: var(--palco); border-bottom: 1px solid var(--linha); }
 .conferir-pergunta { font-size: 1.35rem; line-height: 1.2; }
 .fichas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.ficha { min-height: 40px; padding: 0 14px; border: 2px solid var(--voz); border-radius: 6px; background: none; color: var(--voz); font-weight: 600; }
-.ficha:hover:not(:disabled) { background: var(--voz); color: var(--tinta); }
-.ficha:disabled { border-color: var(--linha-forte); color: #8aa39e; }
+.ficha { min-height: 40px; padding: 0 11px; border: 2px solid var(--voz); border-radius: 6px; background: none; color: var(--voz); font-weight: 600; }
+.ficha:hover:not([aria-disabled]) { background: var(--voz); color: var(--tinta); }
+.ficha[aria-disabled] { border-color: var(--linha-forte); color: #8aa39e; }
 .dica { margin-top: 8px; font-size: 0.88rem; color: var(--texto-calmo); }
-.conferir-encaixe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.conferir-lado { display: grid; justify-items: end; gap: 10px; }
 .conferir-acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.corrigir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 40px; }
+.corrigir .dica { margin: 0; }
+.conferir-ajustar, .conferir-passou { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; border-top: 1px solid var(--linha); padding-top: 12px; }
+.conferir-passou { color: var(--voz); }
+.conferir-passou .botao { color: var(--texto); }
+
+/* ---------- Nota escolhida ---------- */
+.nota-mexer { display: flex; align-items: center; gap: 4px; }
+.nota-mexer output { min-width: 4.6ch; font-family: var(--mono); font-size: 1.15rem; font-weight: 500; }
 
 /* ---------- Faixas ---------- */
 .faixa { --cor: var(--teclas); display: grid; grid-template-columns: var(--ficha) minmax(0, 1fr); border-bottom: 1px solid var(--linha); }
@@ -80,10 +98,15 @@
   background-image: linear-gradient(90deg, var(--linha-forte) 1px, transparent 1px), linear-gradient(90deg, var(--linha) 1px, transparent 1px);
   background-size: calc(100% / var(--batidas, 16) * 4) 100%, calc(100% / var(--batidas, 16)) 100%;
 }
-.nota { position: absolute; height: 11px; margin-top: -5.5px; border-radius: 3px; background: var(--cor); border-right: 2px solid var(--fundo); min-width: 5px; }
+.rolo-notas { position: absolute; inset: 0; }
+.nota { position: absolute; height: 11px; margin-top: -5.5px; min-width: 5px; padding: 0; border: 0; border-radius: 3px; }
+.rolo .nota { background: color-mix(in srgb, var(--cor) calc(var(--forca) * 100%), var(--fundo)); border-right: 2px solid var(--fundo); }
+.rolo .nota:hover { filter: brightness(1.2); }
+.rolo .nota[aria-pressed="true"] { z-index: 1; height: 15px; margin-top: -7.5px; border: 2px solid var(--texto); background: var(--cor); }
+.nota:focus-visible { outline-offset: 3px; }
 .toque { position: absolute; width: 9px; height: calc(15px * var(--forca)); translate: 1px -50%; border-radius: 2px; background: var(--cor); }
-.agora { position: absolute; inset-block: -8px; left: calc(var(--agora, 0) * 100%); width: 2px; margin-left: -1px; background: var(--texto); }
-.faixa[data-calada] :is(.nota, .toque) { background: none; box-shadow: inset 0 0 0 1.5px var(--cor); }
+.agora { pointer-events: none; position: absolute; inset-block: -8px; left: calc(var(--agora, 0) * 100%); width: 2px; margin-left: -1px; background: var(--texto); }
+.faixa[data-calada] .rolo :is(.nota, .toque):not([aria-pressed="true"]) { background: none; box-shadow: inset 0 0 0 1.5px var(--cor); }
 .faixa[data-calada] .faixa-icone { background: var(--placa-alta); color: var(--cor); }
 
 /* As notas que a pessoa cantou descem do palco, da cor da voz, e tomam a cor do instrumento. */
@@ -99,16 +122,19 @@
 .apagar { color: var(--erro); }
 
 /* ---------- Começo ---------- */
-.comeco { padding: 34px 20px 40px; }
-.comeco h2 { font-size: clamp(1.5rem, 3vw, 2.1rem); line-height: 1.12; max-width: 22ch; text-wrap: balance; }
-.comeco ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin-top: 24px; border-top: 1px solid var(--linha); }
-.comeco li { display: grid; border-bottom: 1px solid var(--linha); }
-.comeco button { display: grid; align-content: start; gap: 6px; padding: 16px 18px 18px 0; border: 0; background: none; text-align: left; }
-.comeco button .icone { color: var(--voz); margin-bottom: 4px; }
-.comeco button strong { font-weight: 600; font-size: 1.05rem; line-height: 1.25; }
-.comeco button:disabled strong { color: var(--texto-calmo); }
-.comeco button span { color: var(--texto-calmo); font-size: 0.92rem; }
-.comeco button:hover:not(:disabled) strong { text-decoration: underline; text-decoration-color: var(--voz); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.comeco { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 28px 56px; padding: 34px 20px 40px; }
+.comeco h2 { font-size: clamp(1.7rem, 3.4vw, 2.6rem); line-height: 1.08; text-wrap: balance; }
+.comeco-primeiro { display: grid; justify-items: start; align-content: start; gap: 18px; }
+.comeco-primeiro .grande { min-height: 76px; }
+.comeco-primeiro .grande strong { font-size: 1.35rem; }
+.comeco-primeiro .grande small { margin-top: 3px; font-size: 0.92rem; }
+.comeco p { color: var(--texto-calmo); }
+.comeco-outros { align-self: end; }
+.comeco-outros ul { margin-top: 6px; }
+.comeco-outros li { border-top: 1px solid var(--linha); }
+.exemplo { width: 100%; min-height: 44px; padding: 8px 0; border: 0; background: none; text-align: left; }
+.exemplo[aria-disabled] { color: #8aa39e; }
+.exemplo:hover:not([aria-disabled]) { text-decoration: underline; text-decoration-color: var(--voz); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 
 /* ---------- Conversa ---------- */
 .conversa { align-self: stretch; border-left: 1px solid var(--linha); padding: 16px 0 0; }
@@ -133,13 +159,17 @@
 .falar { position: relative; overflow: hidden; }
 .falar-nivel { position: absolute; inset: auto 0 0; height: 6px; background: #b3261e; transform: scaleX(var(--nivel, 0)); transform-origin: left; }
 .cantar { display: flex; align-items: center; gap: 10px; }
-.cantar .grande { min-width: 236px; }
+.cancelar { min-height: 52px; }
+.cantar .grande { min-width: 250px; }
 .cantar[data-chamando] .grande { animation: chamar 1.6s ease-in-out infinite; }
 @keyframes chamar { 50% { box-shadow: 0 0 0 5px rgb(255 201 60 / 0.35); } }
 .escrever { flex: 1; display: flex; gap: 6px; min-width: 0; }
 .escrever input { flex: 1; min-width: 0; min-height: 52px; padding: 0 16px; font-size: 1.02rem; }
 .escrever input::placeholder { color: var(--texto-calmo); }
+.escrever input:placeholder-shown { text-overflow: ellipsis; }
+.escrever input[readonly] { background: var(--palco); color: var(--texto-calmo); border-color: var(--linha-forte); }
 .enviar { min-width: 52px; min-height: 52px; }
+.enviar[data-fila] { background: var(--voz); color: var(--tinta); }
 .esperando { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 20px; border-bottom: 1px solid var(--linha); font-size: 1.1rem; color: var(--voz); }
 .esperando .botao { font-size: 0.95rem; }
 
@@ -151,11 +181,13 @@
 .ajustes h2 { font-size: 1.4rem; }
 .ajustes small { display: block; font-size: 0.9rem; color: var(--texto-calmo); }
 .chave { display: grid; grid-template-columns: auto 1fr; gap: 14px; cursor: pointer; }
-.chave input { appearance: none; width: 46px; height: 26px; margin: 2px 0 0; border-radius: 13px; background: var(--placa-alta); border: 1px solid var(--linha-forte); position: relative; cursor: pointer; }
+.chave input { appearance: none; width: 46px; height: 26px; margin: 2px 0 0; border-radius: 13px; background: var(--placa-alta); border: 1px solid var(--borda); position: relative; cursor: pointer; }
 .chave input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--texto); transition: translate 0.15s; }
 .chave input:checked { background: var(--voz); }
 .chave input:checked::after { translate: 20px 0; background: var(--tinta); }
 .atraso { display: grid; justify-items: start; gap: 8px; }
+.confirmar p { font-size: 1.1rem; }
+.confirmar-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 1180px) {
   .ultima { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 8px 20px 0; font-size: 0.92rem; font-weight: 600; }
@@ -170,8 +202,15 @@
 @media (max-width: 760px) {
   .transporte { width: 100%; gap: 8px; }
   .transporte .grupo { flex-wrap: wrap; }
-  .palco { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 260px; }
-  .palco:is([data-passo="singing"], [data-passo="counting"], [data-passo="analysing"], [data-cantado]) { height: 360px; }
+  /* A mesma folga à direita das faixas, para as batidas caírem na mesma linha. */
+  .palco { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 240px; padding-right: 12px; }
+  .palco[data-pequeno] { height: 116px; }
+  .palco:is([data-passo="singing"], [data-passo="counting"], [data-passo="analysing"], [data-cantado]) { height: 340px; }
+  /* Na conferência, os nomes e Ouvir, Cantar de novo e Descartar precisam caber sem rolar. */
+  .palco[data-cantado][data-passo="idle"] { height: 276px; }
+  .conferir-nome .dica { display: none; }
+  :is(.conferir-acoes, .corrigir) > .botao { padding-inline: 10px; font-size: 0.9rem; }
+  .conferir-acoes .botao > svg:first-child { display: none; }
   .leitura { grid-template-columns: auto 1fr; align-items: baseline; column-gap: 14px; padding: 8px 12px 4px; }
   .palco:is([data-passo="singing"], [data-passo="counting"], [data-cantado]) .leitura { min-height: 76px; }
   .leitura-nota:not(:has(span:not(:empty))), .leitura-hz:empty, .leitura-afinacao:empty { display: none; }
@@ -189,9 +228,15 @@
   .faixa-som { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 14px; }
   .faixa-som .controle { grid-template-columns: 5.5ch minmax(70px, 1fr) 4.6ch; }
   .conferir, .comeco { padding-inline: 12px; }
-  .leitura-convite { font-size: 1.5rem; max-width: none; grid-column: 1 / -1; }
+  .conferir, .comeco { grid-template-columns: minmax(0, 1fr); }
+  .conferir-lado { display: contents; }
+  /* Corrigindo uma nota, os botões ficam colados ao desenho. */
+  .corrigir:has(.nota-mexer) { order: -1; }
+  .leitura-convite, .palco[data-pequeno] .leitura-convite { font-size: 1.5rem; max-width: none; grid-column: 1 / -1; }
+  .palco[data-pequeno] .leitura-convite { font-size: 1.1rem; }
   .comando-linha { padding: 8px 12px; gap: 8px; }
-  .ultima { padding-inline: 12px; }
+  .ultima, .esperando { padding-inline: 12px; }
+  .conversa :is(h2, ol) { padding-inline: 12px; }
   .comando-linha .grande { flex: 1 1 40%; min-width: 0; min-height: 58px; padding: 6px 12px; gap: 10px; }
   .cantar { display: contents; }
   .cantar .opcoes span { padding-inline: 9px; }
@@ -202,7 +247,7 @@
   .enviar { min-width: 44px; min-height: 44px; }
   .transporte .grupo:nth-of-type(2) { width: 100%; }
   .transporte .campo:not(.bpm) { flex: 1 1 0; min-width: 0; }
-  .transporte select { width: 100%; min-width: 0; }
+  .transporte select { width: 100%; min-width: 0; padding: 0 2px 0 8px; }
 }
 @media (pointer: coarse) {
   .botao.pequeno { min-width: 40px; min-height: 40px; }

@@ -1,4 +1,4 @@
-export interface Ticker { start(): void; stop(): void }
+export interface Ticker { start(): void; stop(): void; dispose(): void }
 
 const INTERVAL_MS = 25;
 
@@ -19,5 +19,6 @@ export function createTicker(onTick: () => void): Ticker {
   return {
     start,
     stop: () => { running = false; worker?.postMessage(0); clearInterval(fallback); },
+    dispose: () => { running = false; worker?.terminate(); worker = null; clearInterval(fallback); },
   };
 }

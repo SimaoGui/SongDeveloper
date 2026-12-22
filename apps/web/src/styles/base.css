@@ -7,6 +7,8 @@
   --placa-alta: #294544;
   --linha: #223c3a;
   --linha-forte: #416763;
+  /* Contorno do que dá para mexer: 3:1 sobre os dois fundos. */
+  --borda: #5a827d;
   --texto: #ecf2ea;
   --texto-calmo: #a3bbb5;
   --voz: #ffc93c;
@@ -37,7 +39,7 @@ ul, ol { list-style: none; }
 fieldset { border: 0; min-width: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
-button:disabled, select:disabled, input:disabled { cursor: not-allowed; }
+button:is(:disabled, [aria-disabled]), select:disabled, input:disabled, input[readonly] { cursor: not-allowed; }
 .icone { flex: none; display: block; }
 
 :focus-visible { outline: 3px solid var(--voz); outline-offset: 2px; }
@@ -58,8 +60,8 @@ h1, h2, .faixa-nome strong, .grande strong, .conferir-pergunta { font-stretch: 8
   min-width: 40px; min-height: 40px; padding: 0 9px;
   border: 0; border-radius: 6px; background: var(--placa); color: var(--texto);
 }
-.botao:hover:not(:disabled) { background: var(--placa-alta); }
-.botao:disabled { color: #78918c; }
+.botao:hover:not(:disabled, [aria-disabled]) { background: var(--placa-alta); }
+.botao:is(:disabled, [aria-disabled]) { color: #78918c; }
 .botao[aria-pressed="true"], .botao[aria-pressed="true"]:hover:not(:disabled) { background: var(--texto); color: var(--tinta); }
 .botao.com-texto { padding: 0 14px; font-weight: 550; white-space: nowrap; }
 .botao.pequeno { min-width: 32px; min-height: 32px; padding: 0 6px; }
@@ -74,16 +76,16 @@ h1, h2, .faixa-nome strong, .grande strong, .conferir-pergunta { font-stretch: 8
 .grande strong { font-size: 1.3rem; }
 .grande small { font-size: 0.8rem; color: inherit; opacity: 0.86; white-space: nowrap; }
 .grande small span { display: inline; }
-.grande:hover:not(:disabled, [aria-pressed="true"]) { background: #345553; }
+.grande:hover:not(:disabled, [aria-disabled], [aria-pressed="true"]) { background: #345553; }
 .grande.principal, .grande.cantando { background: var(--voz); color: var(--tinta); }
-.grande.principal:hover:not(:disabled), .grande.cantando:hover:not(:disabled) { background: #ffd666; }
-.grande:disabled { background: var(--placa); color: #8aa39e; }
+.grande:is(.principal, .cantando):hover:not(:disabled, [aria-disabled]) { background: #ffd666; }
+.grande:is(:disabled, [aria-disabled]) { background: var(--placa); color: #8aa39e; }
 .grande[aria-pressed="true"] { background: var(--texto); color: var(--tinta); }
 
 /* ---------- Campos ---------- */
 .campo { display: inline-flex; align-items: center; gap: 6px; }
 select, input[type="number"], input:not([type]) {
-  min-height: 40px; border: 1px solid var(--linha-forte); border-radius: 6px; background: var(--fundo); padding: 0 10px;
+  min-height: 40px; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); padding: 0 10px;
 }
 select { padding-right: 6px; }
 .campo input[type="number"] { font-family: var(--mono); width: 5.2ch; box-sizing: content-box; text-align: right; appearance: textfield; -moz-appearance: textfield; }
@@ -94,8 +96,8 @@ select { padding-right: 6px; }
 .controle-nome { font-size: 0.88rem; }
 .controle-valor { font-family: var(--mono); font-size: 0.75rem; color: var(--texto-calmo); white-space: nowrap; text-align: right; }
 input[type="range"] { appearance: none; width: 100%; min-width: 0; height: 32px; margin: 0; background: none; cursor: pointer; }
-input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--cor, var(--texto)) var(--cheio), var(--linha-forte) var(--cheio)); }
-input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--cor, var(--texto)) var(--cheio), var(--linha-forte) var(--cheio)); }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--cor, var(--texto)) var(--cheio), var(--borda) var(--cheio)); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--cor, var(--texto)) var(--cheio), var(--borda) var(--cheio)); }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 20px; margin-top: -8px; border-radius: 3px; background: var(--texto); border: 0; }
 input[type="range"]::-moz-range-thumb { width: 12px; height: 20px; border-radius: 3px; background: var(--texto); border: 0; }
 

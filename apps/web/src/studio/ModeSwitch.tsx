@@ -3,7 +3,7 @@ import type { SingMode } from "../mic/analyse.ts";
 
 const MODES: { value: SingMode; label: string }[] = [{ value: "melodia", label: "Melodia" }, { value: "batida", label: "Batida" }];
 
-export function ModeSwitch({ value, onChange, disabled }: { value: SingMode; onChange: (mode: SingMode) => void; disabled?: boolean }) {
+export function ModeSwitch({ value, onChange, disabled }: { value: SingMode; onChange: (mode: SingMode) => void; disabled?: boolean | undefined }) {
   const name = useId();
   return (
     <fieldset className="opcoes" disabled={disabled}>

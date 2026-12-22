@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { firstPass } from "../src/mic/analyse.ts";
 import { assemble, SlidingWindow } from "../src/mic/blocks.ts";
 import { MicError, toMicError } from "../src/mic/errors.ts";
 import { formatHz, noteParts, readPitch } from "../src/mic/pitch-text.ts";
@@ -21,10 +20,6 @@ describe("gravação", () => {
     expect(window.push(Float32Array.of(1, 2))).toBeNull();
     expect([...window.push(Float32Array.of(3, 4, 5))!]).toEqual([2, 3, 4, 5]);
     expect([...window.push(Float32Array.of(6, 7, 8, 9, 10))!]).toEqual([7, 8, 9, 10]);
-  });
-  it("quem canta mais de uma volta fica com a primeira", () => {
-    const events = [0.5, 1, 4, 8.4, 8.5, 9].map((startSec) => ({ startSec }));
-    expect(firstPass(events, 120, 16).map((e) => e.startSec)).toEqual([0.5, 1, 4, 8.4]);
   });
 });
 

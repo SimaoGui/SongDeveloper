@@ -1,4 +1,4 @@
-import { emptySong } from "@songdev/core";
+import { emptySong, pitchToMidi } from "@songdev/core";
 import { Engine } from "../audio/engine.ts";
 import { Microphone } from "../mic/microphone.ts";
 import { useSettings } from "./settings.ts";
@@ -22,30 +22,47 @@ export function studioEngine(): Engine {
   return engine;
 }
 
+/** Toca uma nota avulsa com o som da parte. */
+export const hearNote = (partId: string, pitch: string): Promise<void> => studioEngine().audition(partId, pitchToMidi(pitch)!);
+
 let microphone: Microphone | null = null;
 let opening: Promise<Microphone> | null = null;
 let idle: ReturnType<typeof setTimeout> | undefined;
 /** O microfone fica aberto entre uma fala e outra, para não perder a primeira sílaba, e fecha depois de um tempo parado. */
 const IDLE_MS = 90_000;
 
-export async function openMicrophone(): Promise<Microphone> {
+const lostListeners: (() => void)[] = [];
+/** O microfone foi desconectado, ou a permissão retirada, com a página usando. */
+export const whenMicrophoneIsLost = (listener: () => void): void => { lostListeners.push(listener); };
+
+export function openMicrophone(): Promise<Microphone> {
   clearTimeout(idle);
-  if (microphone?.live) return microphone;
-  opening ??= (async () => {
+  if (microphone?.live) return Promise.resolve(microphone);
+  if (opening) return opening;
+  closeMicrophone();
+  const mine = open().finally(() => { if (opening === mine) opening = null; });
+  opening = mine;
+  return mine;
+
+  async function open(): Promise<Microphone> {
     const ctx = audioContext();
     await ctx.resume();
-    microphone = await Microphone.open(ctx);
-    return microphone;
-  })().finally(() => { opening = null; });
-  return opening;
+    const mic = await Microphone.open(ctx);
+    // Fechado enquanto abria (a pessoa trocou de tela): não pode ficar ligado.
+    if (opening !== mine) { mic.close(); return mic; }
+    mic.onLost = () => { closeMicrophone(); for (const listener of lostListeners) listener(); };
+    return (microphone = mic);
+  }
 }
-export const microphoneReady = (): boolean => microphone?.live ?? false;
+/** Na tela de toque, um clique que começou ainda não libera o som; o fim dele libera. */
+export function wakeAudio(): void { if (context?.state === "suspended") void context.resume(); }
 export function restMicrophone(): void {
   clearTimeout(idle);
   idle = setTimeout(closeMicrophone, IDLE_MS);
 }
 export function closeMicrophone(): void {
   clearTimeout(idle);
+  opening = null;
   microphone?.close();
   microphone = null;
 }
