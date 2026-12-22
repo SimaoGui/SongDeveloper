@@ -54,6 +54,8 @@ export const PartSchema = z.object({
   echo: z.number().min(0).max(1),
   notes: z.array(NoteSchema).max(MAX_EVENTS_PER_PART),
   hits: z.array(HitSchema).max(MAX_EVENTS_PER_PART),
+  /** A parte é uma frase deste tamanho, em compassos, repetida. Mudar uma nota muda todas as repetições. */
+  repeatBars: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional(),
 });
 export type Part = z.infer<typeof PartSchema>;
 
@@ -61,6 +63,8 @@ export const SongSchema = z.object({
   schema: z.literal(1),
   bpm: z.number().min(BPM_RANGE.min).max(BPM_RANGE.max),
   key: KeySchema,
+  /** Verdadeiro depois que a pessoa escolheu o tom, ou que o primeiro canto o definiu. */
+  keySet: z.boolean().optional(),
   loopBars: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]),
   parts: z.array(PartSchema).max(MAX_PARTS),
 });

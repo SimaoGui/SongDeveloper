@@ -52,6 +52,7 @@ const TOOL_SPECS = {
       pattern: z.enum(PATTERNS).optional(),
       factor: z.number().min(0.1).max(8).optional(),
       repeat_bars: repeatBars.optional(),
+      only_here: z.boolean().optional().describe("shift_note and delete_note change every repetition of a repeated phrase. Send true to change only this one."),
     }),
   },
   set_instrument: {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  phraseBars,
+  guessKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
   applyCommand, applyPattern, commit, emptySong, hzToMidi, isAudible, isSongCommand, midiToPitch, parseCommand, pitchToMidi,
   quantizeBeat, redo, snapToKey, startHistory, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
 } from "../src/index.ts";
@@ -137,8 +137,29 @@ describe("repetição", () => {
     expect(starts(add(emptySong(), {}).parts[0]!.hits)).toEqual([4, 5.5]);
   });
   it("mede o tamanho da frase em compassos", () => {
-    const at = (...beats: number[]) => phraseBars(beats.map((startBeat) => ({ startBeat })));
-    expect([at(), at(0, 3.5), at(5, 7), at(3, 4), at(0, 8), at(0, 31)]).toEqual([0, 1, 1, 2, 4, 8]);
+    const at = (...beats: number[]) => phraseBars(beats.map((startBeat) => ({ startBeat })), 32);
+    expect([at(), at(0, 3.5), at(5, 7), at(3, 4), at(0, 8), at(0, 4, 8, 12, 16, 20, 24, 28)]).toEqual([0, 1, 1, 1, 4, 8]);
+    expect(at(3.98, 5, 6, 7), "primeira batida adiantada").toBe(1);
+    expect(at(2, 3, 4, 5), "começa no meio do compasso").toBe(1);
+    expect(at(30, 31, 0, 1), "passa do fim do loop").toBe(1);
+    expect(at(28, 30, 0, 2), "dois compassos passando do fim").toBe(2);
+    expect(at(0, 2, 4, 7.97), "a última nota é do terceiro compasso").toBe(4);
+  });
+  it("repete sem buracos quando o canto adianta, começa no meio ou passa do fim", () => {
+    const rep = (beats: number[], bars = 1) => starts(repeatPhrase(beats.map((startBeat) => ({ startBeat })), bars, 16));
+    expect(rep([3.98, 5, 6, 7])).toEqual([1, 2, 3, 3.98, 5, 6, 7, 7.98, 9, 10, 11, 11.98, 13, 14, 15, 0].sort((a, b) => a - b));
+    expect(rep([2, 3, 4, 5])).toEqual(Array.from({ length: 16 }, (_, i) => i));
+    expect(rep([14, 15, 0, 1])).toEqual(Array.from({ length: 16 }, (_, i) => i));
+    expect(rep([1, 4, 5, 8], 1), "corta no compasso quando a frase é maior").toEqual([1, 5, 9, 13]);
+    expect(rep([0, 2, 4, 7.97], 2), "a nota adiantada do compasso 3 não entra").toEqual([0, 2, 4, 8, 10, 12]);
+  });
+  it("mudar uma nota muda todas as repetições, ou só uma se pedido", () => {
+    const phrase: Capture = { hits: [], notes: ["A3", "C4", "E4"].map((pitch, i) => ({ pitch, startBeat: i, beats: 1, velocity: 0.8 })) };
+    const song = must(emptySong(), "add_part", { name: "Base", instrument: "piano", events_from: "captured", repeat_bars: 1 }, phrase).song;
+    const edit = (args: object) => must(song, "edit_notes", { part_id: song.parts[0]!.id, note_index: -1, ...args }).song.parts[0]!.notes;
+    expect(edit({ operation: "shift_note", semitones: 3 }).filter((n) => n.pitch === "G4")).toHaveLength(4);
+    expect(edit({ operation: "shift_note", semitones: 3, only_here: true }).filter((n) => n.pitch === "G4")).toHaveLength(1);
+    expect(edit({ operation: "delete_note" })).toHaveLength(8);
   });
   it("repete uma parte que já existe", () => {
     const song = add(emptySong(), {});
@@ -154,5 +175,51 @@ describe("repetição", () => {
   });
   it("fala o tom em português", () => {
     expect(must(emptySong(), "set_song", { key: { tonic: "D", mode: "minor" } }).message).toContain("Ré menor");
+  });
+});
+
+describe("tom pelo canto", () => {
+  const sing = (...pitches: string[]): Capture => ({ hits: [], notes: pitches.map((pitch, i) => ({ pitch, startBeat: i, beats: 1, velocity: 0.8 })) });
+  const part = { name: "Base", instrument: "piano", events_from: "captured" };
+
+  it("reconhece o tom de melodias comuns", () => {
+    const key = (...p: string[]) => guessKey(sing(...p).notes);
+    expect(key("E4", "F#4", "G#4", "B4", "A4", "G#4", "F#4", "E4")).toEqual({ tonic: "E", mode: "major" });
+    expect(key("C4", "C4", "G4", "G4", "A4", "A4", "G4", "F4", "F4", "E4", "E4", "D4", "D4", "C4")).toEqual({ tonic: "C", mode: "major" });
+    expect(key("A3", "C4", "E4", "D4", "C4", "B3", "A3")).toEqual({ tonic: "A", mode: "minor" });
+    expect(key("D4", "F4", "A4", "G4", "F4", "E4", "D4")).toEqual({ tonic: "D", mode: "minor" });
+    expect(key("A3", "E4")).toBeNull();
+  });
+  it("o primeiro canto define o tom; depois dele, não muda mais", () => {
+    const first = must(emptySong(), "add_part", part, sing("E4", "G#4", "B4", "A4", "G#4", "F#4", "E4"));
+    expect(first.song).toMatchObject({ key: { tonic: "E", mode: "major" }, keySet: true });
+    expect(first.message).toContain("Mi maior");
+    expect(must(first.song, "add_part", part, sing("C4", "E4", "G4", "C4")).song.key.tonic).toBe("E");
+  });
+  it("respeita o tom que a pessoa escolheu", () => {
+    const song = must(emptySong(), "set_song", { key: { tonic: "D", mode: "minor" } }).song;
+    expect(must(song, "add_part", part, sing("E4", "G#4", "B4", "E4")).song.key).toEqual({ tonic: "D", mode: "minor" });
+  });
+});
+
+describe("cuidados", () => {
+  it("não dobra a mesma nota no mesmo instante ao ajustar ao tempo", () => {
+    const doubled: Capture = { hits: [], notes: [{ pitch: "C4", startBeat: 4, beats: 1, velocity: 0.5 }, { pitch: "C4", startBeat: 4.1, beats: 1, velocity: 0.9 }] };
+    const song = must(emptySong(), "add_part", { name: "a", instrument: "piano", events_from: "captured" }, doubled).song;
+    expect(must(song, "edit_notes", { part_id: song.parts[0]!.id, operation: "quantize" }).song.parts[0]!.notes).toMatchObject([{ startBeat: 4, velocity: 0.9 }]);
+  });
+  it("arpejo com notas bem fracas continua válido ao recarregar", () => {
+    const quiet: Capture = { hits: [], notes: ["A3", "C4", "E4", "G4", "B4", "D5"].map((pitch) => ({ pitch, startBeat: 0, beats: 1, velocity: 0.05 })) };
+    const song = must(emptySong(), "add_part", { name: "a", instrument: "piano", events_from: "captured", pattern: "arpeggio_up" }, quiet).song;
+    expect(SongSchema.safeParse(song).success).toBe(true);
+  });
+  it("pedir o que já está assim não mexe no histórico", () => {
+    const h = undo(commit(startHistory(emptySong()), { ...emptySong(), bpm: 120 }))!;
+    expect(commit(h, { ...emptySong() })).toBe(h);
+  });
+  it("fala como a pessoa", () => {
+    expect([noteLabel("F#4"), noteLabel("Bb3"), noteLabel("C5")]).toEqual(["Fá♯4", "Lá♯3", "Dó5"]);
+    const song = must(emptySong(), "add_part", { name: "bateria", instrument: "drum_kit", events_from: "written", hits: [{ drum: "kick", startBeat: 0 }] });
+    expect(song.message).toBe("Adicionei bateria com 1 batida.");
   });
 });

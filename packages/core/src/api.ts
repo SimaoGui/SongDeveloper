@@ -22,13 +22,22 @@ export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
 
 export interface ActionResult { tool: string; args: unknown; ok: boolean; message: string }
-export interface SongView { song: Song; canUndo: boolean; canRedo: boolean }
+export interface SongView {
+  song: Song;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Presente quando a última mudança não pôde ser gravada no disco. A tela avisa a pessoa. */
+  unsaved?: true;
+}
 
 export interface TurnResponse extends SongView {
   actions: ActionResult[];
   transport?: "play" | "pause" | "restart";
   question?: string;
-  /** A pessoa disse "assim", mas ainda não cantou. A tela guarda o pedido e o reenvia com o canto. */
+  /**
+   * A pessoa disse "assim", mas ainda não cantou. A tela guarda o pedido e o reenvia inteiro com o canto,
+   * por isso nada do pedido é aplicado nesta resposta.
+   */
   needsCapture?: boolean;
   /** Frase curta em português para mostrar à pessoa. */
   say: string;

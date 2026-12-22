@@ -12,6 +12,14 @@ const TONIC_LABELS: Record<Tonic, string> = {
 /** "Ré menor", como se fala em português. */
 export const keyLabel = (key: Key): string => `${TONIC_LABELS[key.tonic]} ${key.mode === "major" ? "maior" : "menor"}`;
 
+/** "F#4" -> "Fá♯4", para mostrar à pessoa. */
+export function noteLabel(pitch: string): string {
+  const midi = pitchToMidi(pitch);
+  if (midi === null) return pitch;
+  const [tonic, sharp] = TONIC_LABELS[TONICS[midi % 12]!].split(" ");
+  return `${tonic}${sharp ? "♯" : ""}${Math.floor(midi / 12) - 1}`;
+}
+
 const FLATS: Record<string, Tonic> = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#", Cb: "B", Fb: "E", "E#": "F", "B#": "C" };
 const PITCH_RE = /^([A-G])([#b]?)(-?\d)$/;
 
@@ -67,3 +75,39 @@ export function quantizeBeat(beat: number, grid: number, strength = 1): number {
 
 export const secondsToBeats = (seconds: number, bpm: number): number => (seconds * bpm) / 60;
 export const beatsToSeconds = (beats: number, bpm: number): number => (beats * 60) / bpm;
+
+// Perfis de Krumhansl e Kessler: quanto cada grau da escala soa "em casa" em cada modo.
+const PROFILES: Record<Mode, readonly number[]> = {
+  major: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+  minor: [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+};
+
+/** Tom mais provável de uma melodia. Devolve null se ela tem menos de três notas diferentes. */
+export function guessKey(notes: readonly { pitch: string; startBeat: number; beats: number }[]): Key | null {
+  const weights = new Array<number>(12).fill(0);
+  const sorted = [...notes].sort((a, b) => a.startBeat - b.startBeat);
+  const classes = sorted.map((n) => pitchToMidi(n.pitch)! % 12);
+  sorted.forEach((n, i) => { weights[classes[i]!]! += Math.min(n.beats, 4); });
+  if (new Set(classes).size < 3) return null;
+  const total = weights.reduce((a, b) => a + b, 0);
+  // Melodias costumam começar e, mais ainda, terminar na tônica.
+  weights[classes[0]!]! += total * 0.1;
+  weights[classes.at(-1)!]! += total * 0.2;
+
+  let best: { key: Key; score: number } | null = null;
+  for (const mode of ["major", "minor"] as const) {
+    TONICS.forEach((tonic, root) => {
+      const score = correlation(weights, weights.map((_, pc) => PROFILES[mode][(pc - root + 12) % 12]!));
+      if (!best || score > best.score) best = { key: { tonic, mode }, score };
+    });
+  }
+  return best!.key;
+}
+
+function correlation(a: readonly number[], b: readonly number[]): number {
+  const mean = (v: readonly number[]) => v.reduce((x, y) => x + y, 0) / v.length;
+  const ma = mean(a), mb = mean(b);
+  let ab = 0, aa = 0, bb = 0;
+  a.forEach((v, i) => { const x = v - ma, y = b[i]! - mb; ab += x * y; aa += x * x; bb += y * y; });
+  return aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+}

@@ -7,7 +7,8 @@ export const startHistory = (present: Song): SongHistory => ({ past: [], present
 
 /** Uma fala da pessoa gera uma versão, mesmo que o Helium chame várias funções. */
 export function commit(history: SongHistory, next: Song): SongHistory {
-  if (next === history.present) return history;
+  // Pedir o que já está assim não gasta um desfazer nem apaga o refazer.
+  if (next === history.present || JSON.stringify(next) === JSON.stringify(history.present)) return history;
   return { past: [...history.past, history.present].slice(-LIMIT), present: next, future: [] };
 }
 export function undo(h: SongHistory): SongHistory | null {

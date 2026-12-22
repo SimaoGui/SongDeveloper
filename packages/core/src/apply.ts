@@ -1,5 +1,5 @@
 import type { Command, Pattern, ToolArgs } from "./commands.ts";
-import { keyLabel, midiToPitch, pitchToMidi, quantizeBeat } from "./music.ts";
+import { guessKey, keyLabel, midiToPitch, noteLabel, pitchToMidi, quantizeBeat } from "./music.ts";
 import {
   BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, loopBeats,
   type Hit, type Note, type Part, type Song,
@@ -20,16 +20,32 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 const byStart = <T extends { startBeat: number }>(a: T, b: T) => a.startBeat - b.startBeat;
 
+/** Um som cantado um pouco antes do compasso pertence a ele. Também vale para o fim do loop. */
+const EARLY_BEATS = 0.12;
+const barOf = (beat: number): number => Math.floor((beat + EARLY_BEATS) / BEATS_PER_BAR);
+
+/** Dois sons iguais no mesmo instante soariam dobrados: fica o mais forte. */
+function dedupe<T extends { startBeat: number; velocity: number }>(events: readonly T[], idOf: (e: T) => string): T[] {
+  const kept = new Map<string, T>();
+  for (const e of events) {
+    const id = `${idOf(e)}@${e.startBeat}`;
+    const other = kept.get(id);
+    if (!other || e.velocity > other.velocity) kept.set(id, e);
+  }
+  return [...kept.values()];
+}
+
 /** Descarta o que começa fora do loop e corta o que passa do fim. */
 export function fitNotes(notes: readonly Note[], total: number): Note[] {
-  return notes
+  const fitted = notes
+    .map((n) => ({ ...n, startBeat: round(n.startBeat) }))
     .filter((n) => n.startBeat < total)
-    .map((n) => ({ ...n, startBeat: round(n.startBeat), beats: round(Math.max(MIN_BEATS, Math.min(n.beats, total - n.startBeat))) }))
-    .sort(byStart)
-    .slice(0, MAX_EVENTS_PER_PART);
+    .map((n) => ({ ...n, beats: round(Math.max(MIN_BEATS, Math.min(n.beats, total - n.startBeat))) }));
+  return dedupe(fitted, (n) => String(pitchToMidi(n.pitch))).sort(byStart).slice(0, MAX_EVENTS_PER_PART);
 }
 export function fitHits(hits: readonly Hit[], total: number): Hit[] {
-  return hits.filter((h) => h.startBeat < total).map((h) => ({ ...h, startBeat: round(h.startBeat) })).sort(byStart).slice(0, MAX_EVENTS_PER_PART);
+  const fitted = hits.map((h) => ({ ...h, startBeat: round(h.startBeat) })).filter((h) => h.startBeat < total);
+  return dedupe(fitted, (h) => h.drum).sort(byStart).slice(0, MAX_EVENTS_PER_PART);
 }
 
 /** Repete os eventos até preencher o loop novo. As partes acompanham o loop quando ele cresce. */
@@ -37,33 +53,46 @@ function repeatEvents<T extends { startBeat: number }>(events: readonly T[], fro
   return Array.from({ length: Math.ceil(to / from) }, (_, i) => events.map((e) => ({ ...e, startBeat: e.startBeat + i * from }))).flat();
 }
 
-/** Quantos compassos a frase ocupa (1, 2, 4 ou 8), do primeiro ao último compasso com som. */
-export function phraseBars(events: readonly { startBeat: number }[]): number {
+/** Onde a frase começa e quanto dura até o último ataque. O loop é um círculo: a frase pode passar do fim para o começo. */
+function phraseSpan(events: readonly { startBeat: number }[], total: number): { start: number; span: number } {
+  const starts = [...new Set(events.map((e) => e.startBeat))].sort((a, b) => a - b);
+  // A frase é o que sobra fora do maior silêncio. No empate, vale o silêncio do fim do loop.
+  let start = starts[0]!, silence = total - starts.at(-1)! + starts[0]!;
+  for (let i = 1; i < starts.length; i++) {
+    const gap = starts[i]! - starts[i - 1]!;
+    if (gap > silence + EARLY_BEATS) { silence = gap; start = starts[i]!; }
+  }
+  return { start, span: total - silence };
+}
+
+/** Tamanho da frase em compassos (1, 2, 4 ou 8), contado do primeiro ao último ataque, comece onde começar. */
+export function phraseBars(events: readonly { startBeat: number }[], total: number): number {
   if (events.length === 0) return 0;
-  const bars = events.map((e) => Math.floor(e.startBeat / BEATS_PER_BAR));
-  const span = Math.max(...bars) - Math.min(...bars) + 1;
-  return [1, 2, 4].find((n) => span <= n) ?? 8;
+  const { span } = phraseSpan(events, total);
+  return [1, 2, 4].find((n) => span < n * BEATS_PER_BAR - EARLY_BEATS) ?? 8;
 }
 
 /**
- * Repete uma frase de `bars` compassos até preencher o loop, a partir do primeiro compasso com som.
- * Cada repetição cai na mesma posição do compasso em que foi cantada.
+ * Repete uma frase de `bars` compassos até preencher o loop, mantendo a posição em que ela foi cantada.
+ * Se a frase for maior que isso, valem só os primeiros `bars` compassos com som.
  */
 export function repeatPhrase<T extends { startBeat: number; beats?: number }>(events: readonly T[], bars: number, total: number): T[] {
   const length = bars * BEATS_PER_BAR;
   if (events.length === 0 || length >= total) return [...events];
-  const from = Math.floor(Math.min(...events.map((e) => e.startBeat)) / BEATS_PER_BAR) * BEATS_PER_BAR;
-  const phrase = events
-    .filter((e) => e.startBeat < from + length)
-    .map((e) => (e.beats === undefined ? e : { ...e, beats: Math.min(e.beats, length) }));
+  const { start, span } = phraseSpan(events, total);
+  const from = span < length - EARLY_BEATS ? start : barOf(start) * BEATS_PER_BAR - EARLY_BEATS;
   const out: T[] = [];
-  for (let shift = -Math.ceil(from / length) * length; from + shift < total; shift += length) {
-    for (const e of phrase) {
-      const startBeat = e.startBeat + shift;
-      if (startBeat >= 0 && startBeat < total) out.push({ ...e, startBeat });
+  for (const e of events) {
+    const offset = (e.startBeat - from + total) % total;
+    if (offset >= length - (from === start ? EARLY_BEATS : 0)) continue;
+    const beats = e.beats === undefined ? {} : { beats: Math.min(e.beats, length) };
+    for (let shift = 0; shift < total; shift += length) {
+      const at = (e.startBeat + shift) % total;
+      // Um ataque adiantado no fim do loop é o tempo 0 da próxima volta.
+      out.push({ ...e, ...beats, startBeat: total - at < EARLY_BEATS ? 0 : at });
     }
   }
-  return out;
+  return out.sort(byStart);
 }
 
 /**
@@ -74,11 +103,11 @@ export function applyPattern(notes: readonly Note[], pattern: Pattern, step: num
   if (pattern === "as_is" || notes.length === 0) return [...notes];
   const out: Note[] = [];
   let pool: number[] = [];
-  const velocity = notes.reduce((sum, n) => sum + n.velocity, 0) / notes.length;
-  const firstBar = Math.floor(Math.min(...notes.map((n) => n.startBeat)) / BEATS_PER_BAR);
+  const velocity = clamp(round(notes.reduce((sum, n) => sum + n.velocity, 0) / notes.length), 0.05, 1);
+  const firstBar = barOf(Math.min(...notes.map((n) => n.startBeat)));
   for (let bar = firstBar; bar * BEATS_PER_BAR < total; bar++) {
     const from = bar * BEATS_PER_BAR;
-    const found = notes.filter((n) => n.startBeat >= from && n.startBeat < from + BEATS_PER_BAR);
+    const found = notes.filter((n) => barOf(n.startBeat) === bar);
     if (found.length > 0) pool = [...new Set(found.map((n) => pitchToMidi(n.pitch)!))].sort((a, b) => a - b);
     if (pattern === "block_chords") {
       for (const midi of pool) out.push({ pitch: midiToPitch(midi), startBeat: from, beats: BEATS_PER_BAR, velocity });
@@ -97,7 +126,7 @@ export function applyPattern(notes: readonly Note[], pattern: Pattern, step: num
 
 function resolveEvents(
   args: ToolArgs<"replace_part_events"> | ToolArgs<"add_part">, drums: boolean, ctx: ApplyContext, total: number,
-): { notes: Note[]; hits: Hit[]; source: Part["source"] } | string {
+): Pick<Part, "notes" | "hits" | "source" | "repeatBars"> | string {
   const captured = args.events_from === "captured";
   if (captured && !ctx.capture) return "não há nada cantado nesta fala para usar";
   const hits = drums ? fitHits((captured ? ctx.capture!.hits : args.hits) ?? [], total) : [];
@@ -106,16 +135,33 @@ function resolveEvents(
     if (!captured) return drums ? "a parte de bateria veio sem batidas" : "a parte veio sem notas";
     return drums ? "não identifiquei batidas no que você fez" : "não identifiquei notas no que você cantou";
   }
-  const bars = args.repeat_bars ?? total / BEATS_PER_BAR;
+  const repeats = args.repeat_bars !== undefined && args.repeat_bars * BEATS_PER_BAR < total;
+  const bars = repeats ? args.repeat_bars! : total / BEATS_PER_BAR;
   const shaped = applyPattern(repeatPhrase(notes, bars, total), args.pattern, args.step_beats, total);
   return {
     notes: fitNotes(shaped, total),
     hits: fitHits(repeatPhrase(hits, bars, total), total),
     source: captured ? (drums ? "boca" : "canto") : "escrita",
+    repeatBars: repeats ? args.repeat_bars : undefined,
   };
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const decimal = (n: number) => String(Math.round(n * 10) / 10).replace(".", ",");
+const INTERVALS: Record<number, string> = { 2: "um tom", 12: "uma oitava", 24: "duas oitavas" };
+const describeInterval = (semitones: number) =>
+  `${semitones > 0 ? "subiu" : "desceu"} ${INTERVALS[Math.abs(semitones)] ?? plural(Math.abs(semitones), "semitom", "semitons")}`;
+
+/** O primeiro canto de uma música sem notas define o tom, para o resto acompanhar a pessoa. */
+function followSinging(song: Song, replacedId: string | null, notes: readonly Note[], source: Part["source"]): { song: Song; message: string } {
+  const unchanged = { song, message: "" };
+  if (source !== "canto" || song.keySet || song.parts.some((p) => p.id !== replacedId && p.notes.length > 0)) return unchanged;
+  const key = guessKey(notes);
+  return key ? { song: { ...song, key, keySet: true }, message: ` Pelo seu canto, a música está em ${keyLabel(key)}.` } : unchanged;
+}
+
 const describeEvents = (p: Pick<Part, "notes" | "hits">) =>
   p.hits.length > 0 ? plural(p.hits.length, "batida", "batidas") : plural(p.notes.length, "nota", "notas");
 
@@ -131,28 +177,32 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     const events = resolveEvents(a, drums, ctx, total);
     if (typeof events === "string") return fail(events);
     const part: Part = {
-      id: ctx.newId(), name: a.name, instrument: a.instrument, source: events.source,
-      volumeDb: -6, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0, notes: events.notes, hits: events.hits,
+      id: ctx.newId(), name: a.name, instrument: a.instrument,
+      volumeDb: -6, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0, ...events,
     };
-    return done({ ...song, parts: [...song.parts, part] }, `Adicionei ${a.name} (${INSTRUMENT_LABELS[a.instrument]}) com ${describeEvents(part)}.`);
+    const label = INSTRUMENT_LABELS[a.instrument];
+    const kind = plain(a.name).includes(plain(label)) ? "" : ` (${label})`;
+    const tuned = followSinging(song, null, a.pattern === "as_is" ? part.notes : fitNotes(ctx.capture?.notes ?? [], total), part.source);
+    return done({ ...tuned.song, parts: [...song.parts, part] }, `Adicionei ${a.name}${kind} com ${describeEvents(part)}.${tuned.message}`);
   }
 
   if (command.tool === "set_song") {
     const { bpm, key, loop_bars } = command.args;
     if (bpm === undefined && !key && !loop_bars) return fail("nenhuma mudança informada");
-    const next: Song = { ...song, bpm: bpm ?? song.bpm, key: key ?? song.key, loopBars: loop_bars ?? song.loopBars };
+    const next: Song = { ...song, bpm: bpm ?? song.bpm, key: key ?? song.key, ...(key && { keySet: true }), loopBars: loop_bars ?? song.loopBars };
     const newTotal = loopBeats(next);
     if (newTotal !== total) {
       next.parts = song.parts.map((p) => ({
         ...p,
         notes: fitNotes(repeatEvents(fitNotes(p.notes, total), total, newTotal), newTotal),
         hits: fitHits(repeatEvents(fitHits(p.hits, total), total, newTotal), newTotal),
+        repeatBars: p.repeatBars && p.repeatBars * BEATS_PER_BAR < newTotal ? p.repeatBars : undefined,
       }));
       const crowded = song.parts.find((p) => Math.max(p.notes.length, p.hits.length) * Math.max(1, newTotal / total) > MAX_EVENTS_PER_PART);
       if (crowded) return fail(`${crowded.name} tem notas demais para repetir em ${loop_bars} compassos`);
     }
     const changes: string[] = [];
-    if (bpm !== undefined) changes.push(`andamento em ${bpm} BPM`);
+    if (bpm !== undefined) changes.push(`andamento em ${decimal(bpm)} BPM`);
     if (key) changes.push(`tom de ${keyLabel(key)}`);
     if (loop_bars) changes.push(`loop de ${plural(loop_bars, "compasso", "compassos")}`);
     return done(next, `Mudei: ${changes.join(", ")}.`);
@@ -171,13 +221,15 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     case "replace_part_events": {
       const events = resolveEvents(command.args, part.instrument === "drum_kit", ctx, total);
       if (typeof events === "string") return fail(events);
-      return update(events, `Refiz ${part.name} com ${describeEvents(events)}.`);
+      const tuned = followSinging(song, id, command.args.pattern === "as_is" ? events.notes : fitNotes(ctx.capture?.notes ?? [], total), events.source);
+      const parts = song.parts.map((p) => (p.id === id ? { ...p, ...events } : p));
+      return done({ ...tuned.song, parts }, `Refiz ${part.name} com ${describeEvents(events)}.${tuned.message}`);
     }
 
     case "set_instrument": {
       const next = command.args.instrument;
       if ((next === "drum_kit") !== (part.instrument === "drum_kit")) return fail("não dá para trocar entre bateria e instrumento com notas");
-      return update({ instrument: next }, `${part.name} agora toca com ${INSTRUMENT_LABELS[next]}.`);
+      return update({ instrument: next }, `${capital(part.name)} agora toca com ${INSTRUMENT_LABELS[next]}.`);
     }
 
     case "mix_part": {
@@ -188,27 +240,27 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
         patch.volumeDb = clamp((a.volume_db ?? part.volumeDb) + (a.volume_change_db ?? 0), -40, 6);
         changes.push(`volume em ${Math.round(patch.volumeDb)} dB`);
       }
-      if (a.muted !== undefined) { patch.muted = a.muted; changes.push(a.muted ? "silenciada" : "de volta"); }
-      if (a.solo !== undefined) { patch.solo = a.solo; changes.push(a.solo ? "em solo" : "sem solo"); }
-      if (a.darkness !== undefined) { patch.darkness = a.darkness; changes.push(a.darkness > part.darkness ? "mais escura" : "mais brilhante"); }
+      if (a.muted !== undefined) { patch.muted = a.muted; changes.push(a.muted ? "sem som" : "com som de novo"); }
+      if (a.solo !== undefined) { patch.solo = a.solo; changes.push(a.solo ? "tocando em destaque, só com quem também estiver em solo" : "fora do solo"); }
+      if (a.darkness !== undefined) { patch.darkness = a.darkness; changes.push(a.darkness > part.darkness ? "som mais escuro" : "som mais brilhante"); }
       if (a.reverb !== undefined) { patch.reverb = a.reverb; changes.push(`reverb em ${Math.round(a.reverb * 100)}%`); }
       if (a.echo !== undefined) { patch.echo = a.echo; changes.push(`eco em ${Math.round(a.echo * 100)}%`); }
       if (changes.length === 0) return fail("nenhuma mudança informada");
-      return update(patch, `${part.name}: ${changes.join(", ")}.`);
+      return update(patch, `${capital(part.name)}: ${changes.join(", ")}.`);
     }
 
     case "edit_notes": {
       const a = command.args;
       if (a.operation === "quantize" && part.hits.length > 0) {
         const grid = a.step_beats ?? 0.25;
-        return update({ hits: fitHits(part.hits.map((h) => ({ ...h, startBeat: quantizeBeat(h.startBeat, grid, a.strength ?? 1) % total })), total) }, `Ajustei ${part.name} ao tempo.`);
+        return update({ hits: fitHits(part.hits.map((h) => ({ ...h, startBeat: quantizeBeat(h.startBeat, grid, a.strength ?? 1) % total })), total) }, `Ajustei ${part.name} ao tempo certo.`);
       }
       if (a.operation === "repeat") {
         if (!a.repeat_bars) return fail("faltou dizer quantos compassos repetir");
         if (a.repeat_bars * BEATS_PER_BAR >= total) return fail("a frase já ocupa o loop inteiro");
         const notes = fitNotes(repeatPhrase(part.notes, a.repeat_bars, total), total);
         const hits = fitHits(repeatPhrase(part.hits, a.repeat_bars, total), total);
-        return update({ notes, hits }, `Repeti ${part.name} no loop inteiro.`);
+        return update({ notes, hits, repeatBars: a.repeat_bars }, `Repeti ${part.name} no loop inteiro.`);
       }
       if (part.notes.length === 0) return fail(`${part.name} não tem notas para editar`);
       const index = a.note_index === undefined ? null : a.note_index === -1 ? part.notes.length - 1 : a.note_index;
@@ -218,29 +270,40 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
         const { sungHz: _sung, ...rest } = n;
         return { ...rest, pitch: midiToPitch(midi) };
       };
+      /** A mesma nota nas outras repetições da frase. */
+      const isTwin = (n: Note, target: Note): boolean => {
+        if (n === target) return true;
+        if (a.only_here || !part.repeatBars || n.pitch !== target.pitch) return false;
+        const length = part.repeatBars * BEATS_PER_BAR;
+        const apart = Math.abs(n.startBeat - target.startBeat) % length;
+        return Math.min(apart, length - apart) < EARLY_BEATS;
+      };
       switch (a.operation) {
         case "transpose": {
           if (!a.semitones) return fail("faltou dizer quantos semitons");
           const moved = part.notes.map((n) => shift(n, a.semitones!));
           if (moved.includes(null)) return fail("essa mudança passa do limite de notas");
-          return update({ notes: moved as Note[] }, `Transpus ${part.name} em ${a.semitones > 0 ? "+" : ""}${a.semitones} semitons.`);
+          return update({ notes: moved as Note[] }, `${capital(part.name)} ${describeInterval(a.semitones)}.`);
         }
         case "shift_note": {
           const target = index === null ? undefined : part.notes[index];
           if (!target || !a.semitones) return fail("não achei a nota para mudar");
           const moved = shift(target, a.semitones);
           if (!moved) return fail("essa mudança passa do limite de notas");
-          return update({ notes: part.notes.map((n, i) => (i === index ? moved : n)) }, `A nota ${index! + 1} de ${part.name} foi de ${target.pitch} para ${moved.pitch}.`);
+          const notes = part.notes.map((n) => (isTwin(n, target) ? shift(n, a.semitones!)! : n));
+          return update({ notes }, `Em ${part.name}, ${noteLabel(target.pitch)} virou ${noteLabel(moved.pitch)}.`);
         }
         case "delete_note": {
-          if (index === null || !part.notes[index]) return fail("não achei a nota para apagar");
-          if (part.notes.length === 1) return fail("é a única nota da parte; remova a parte inteira");
-          return update({ notes: part.notes.filter((_, i) => i !== index) }, `Apaguei a nota ${index + 1} de ${part.name}.`);
+          const target = index === null ? undefined : part.notes[index];
+          if (!target) return fail("não achei a nota para apagar");
+          const notes = part.notes.filter((n) => !isTwin(n, target));
+          if (notes.length === 0) return fail("é a única nota da parte; remova a parte inteira");
+          return update({ notes }, `Apaguei a nota ${noteLabel(target.pitch)} de ${part.name}.`);
         }
         case "quantize": {
           const grid = a.step_beats ?? 0.25;
           const notes = part.notes.map((n) => ({ ...n, startBeat: quantizeBeat(n.startBeat, grid, a.strength ?? 1) % total }));
-          return update({ notes: fitNotes(notes, total) }, `Ajustei ${part.name} ao tempo.`);
+          return update({ notes: fitNotes(notes, total) }, `Ajustei ${part.name} ao tempo certo.`);
         }
         case "stretch": {
           if (!a.factor) return fail("faltou dizer quanto esticar");
