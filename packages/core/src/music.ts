@@ -5,6 +5,13 @@ export type Tonic = (typeof TONICS)[number];
 export type Mode = "major" | "minor";
 export interface Key { tonic: Tonic; mode: Mode }
 
+const TONIC_LABELS: Record<Tonic, string> = {
+  C: "Dó", "C#": "Dó sustenido", D: "Ré", "D#": "Ré sustenido", E: "Mi", F: "Fá", "F#": "Fá sustenido",
+  G: "Sol", "G#": "Sol sustenido", A: "Lá", "A#": "Lá sustenido", B: "Si",
+};
+/** "Ré menor", como se fala em português. */
+export const keyLabel = (key: Key): string => `${TONIC_LABELS[key.tonic]} ${key.mode === "major" ? "maior" : "menor"}`;
+
 const FLATS: Record<string, Tonic> = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#", Cb: "B", Fb: "E", "E#": "F", "B#": "C" };
 const PITCH_RE = /^([A-G])([#b]?)(-?\d)$/;
 

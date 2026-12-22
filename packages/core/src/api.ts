@@ -17,8 +17,9 @@ export const TurnRequestSchema = z.object({
 }).refine((r) => r.text || r.audio, "envie texto ou áudio");
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
-/** POST /api/command: um comando vindo de um botão da tela. Não passa pelo Helium. */
+/** POST /api/command: um comando vindo de um botão da tela. Não passa pelo Helium. Responde TurnResponse. */
 export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown() });
+export type CommandRequest = z.infer<typeof CommandRequestSchema>;
 
 export interface ActionResult { tool: string; args: unknown; ok: boolean; message: string }
 export interface SongView { song: Song; canUndo: boolean; canRedo: boolean }
@@ -42,7 +43,7 @@ export interface Health { ok: true; brain: BrainKind; model: string | null }
 /** Corpo de qualquer resposta com status 4xx ou 5xx. A música atual nunca muda quando há erro. */
 export interface ApiError { error: string }
 
-/** POST /api/samples: gravação guiada da Fase 0, salva em data/samples/<id>.wav */
+/** POST /api/samples: gravação guiada da Fase 0, salva em data/samples/<id>.wav. Responde SampleList. */
 export const SampleUploadSchema = z.object({
   id: z.string().regex(/^(melodia|batida|pedido|calibracao)-[a-z0-9-]{1,40}$/),
   wavBase64: z.string().min(1).max(14_000_000),

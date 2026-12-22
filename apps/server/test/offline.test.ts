@@ -1,0 +1,164 @@
+import { isInKey, isSongCommand, parseCommand, pitchToMidi, type Song } from "@songdev/core";
+import { describe, expect, it } from "vitest";
+import { OfflineBrain, runTurn } from "../src/index.ts";
+import { arrange, chordDegrees } from "../src/arrange.ts";
+import { beatboxed, call, context, openStore, songWith, sung } from "./helpers.ts";
+
+const brain = new OfflineBrain();
+const note = (pitch: string, startBeat: number, beats = 1) => ({ pitch, startBeat, beats });
+const band = songWith([
+  call("add_part", { name: "teclado base", instrument: "electric_piano", events_from: "written", notes: [note("A3", 0), note("C4", 1), note("E4", 2)] }),
+  call("add_part", { name: "baixo", instrument: "bass_electric", events_from: "written", notes: [note("A1", 0)] }),
+  call("add_part", { name: "bateria", instrument: "drum_kit", events_from: "written", hits: [{ drum: "kick", startBeat: 0 }] }),
+]);
+const decide = (text: string, song: Song = band, extra: object = {}) => brain.decide({ song, context, text, ...extra });
+
+const mix = (part_id: string, args: object) => ({ tool: "mix_part", args: { part_id, ...args } });
+const edit = (part_id: string, args: object) => ({ tool: "edit_notes", args: { part_id, ...args } });
+const song = (args: object) => ({ tool: "set_song", args });
+const undo = { tool: "history", args: { action: "undo" } };
+const adds = (name: string, instrument: string) => ({ tool: "add_part", args: { name, instrument, events_from: "written" } });
+
+describe("frases em português, com teclado, baixo e bateria na música", () => {
+  it.each<[string, object[]]>([
+    ["Coloca o andamento em cento e vinte", [song({ bpm: 120 })]],
+    ["põe 95 bpm, por favor", [song({ bpm: 95 })]],
+    ["Acelera um pouco", [song({ bpm: 116 })]],
+    ["Mais devagar!", [song({ bpm: 99 })]],
+    ["Muda o tom para Ré menor", [song({ key: { tonic: "D", mode: "minor" } })]],
+    ["quero em si bemol maior", [song({ key: { tonic: "A#", mode: "major" } })]],
+    ["muda o tom para dó", [song({ key: { tonic: "C", mode: "minor" } })]],
+    ["deixa o loop com oito compassos", [song({ loop_bars: 8 })]],
+    ["Aumenta o baixo", [mix("baixo", { volume_change_db: 5 })]],
+    ["abaixa um pouquinho a bateria", [mix("bateria", { volume_change_db: -3 })]],
+    ["deixa o baixo mais baixo", [mix("baixo", { volume_change_db: -5 })]],
+    ["o teclado bem mais alto", [mix("teclado-base", { volume_change_db: 9 })]],
+    ["abaixa o baixo e a bateria", [mix("baixo", { volume_change_db: -5 }), mix("bateria", { volume_change_db: -5 })]],
+    ["tira a bateria", [mix("bateria", { muted: true })]],
+    ["volta com a bateria", [mix("bateria", { muted: false })]],
+    ["só o baixo", [mix("baixo", { solo: true })]],
+    ["deixa o teclado mais quente", [mix("teclado-base", { darkness: 0.3 })]],
+    ["o teclado base menos escuro", [mix("teclado-base", { darkness: 0 })]],
+    ["coloca bastante reverb no teclado", [mix("teclado-base", { reverb: 0.55 })]],
+    ["põe eco no baixo e tira o reverb da bateria", [mix("baixo", { echo: 0.25 }), mix("bateria", { reverb: 0 })]],
+    ["apaga o baixo", [{ tool: "remove_part", args: { part_id: "baixo" } }]],
+    ["sobe o teclado uma oitava", [edit("teclado-base", { operation: "transpose", semitones: 12 })]],
+    ["desce o baixo meio tom", [edit("baixo", { operation: "transpose", semitones: -1 })]],
+    ["o teclado mais agudo", [edit("teclado-base", { operation: "transpose", semitones: 12 })]],
+    ["sobe a música um tom", [edit("teclado-base", { operation: "transpose", semitones: 2 }), edit("baixo", { operation: "transpose", semitones: 2 }), song({ key: { tonic: "B", mode: "minor" } })]],
+    ["a última nota do teclado mais aguda", [edit("teclado-base", { operation: "shift_note", note_index: -1, semitones: 1 })]],
+    ["apaga a segunda nota do teclado", [edit("teclado-base", { operation: "delete_note", note_index: 1 })]],
+    ["troca o teclado por um órgão", [{ tool: "set_instrument", args: { part_id: "teclado-base", instrument: "organ" } }]],
+    ["transforma o teclado em arpejo", [edit("teclado-base", { operation: "arpeggiate", pattern: "arpeggio_updown" })]],
+    ["ajusta o teclado ao tempo", [edit("teclado-base", { operation: "quantize" })]],
+    ["a última nota do teclado, desce ela um tom", [edit("teclado-base", { operation: "shift_note", note_index: -1, semitones: -2 })]],
+    ["a última nota do teclado mais grave e abaixa o baixo", [edit("teclado-base", { operation: "shift_note", semitones: -2 }), mix("baixo", { volume_change_db: -5 })]],
+    ["o baixo ficou torto, acerta no tempo", [edit("baixo", { operation: "quantize" })]],
+    ["as notas do teclado mais compridas", [edit("teclado-base", { operation: "stretch", factor: 1.5 })]],
+    ["muda o teclado para um arpejo descendo", [edit("teclado-base", { operation: "arpeggiate", pattern: "arpeggio_down" })]],
+    ["o baixo com som de sintetizador", [{ tool: "set_instrument", args: { part_id: "baixo", instrument: "bass_synth" } }]],
+    ["para um pouquinho", [{ tool: "transport", args: { action: "pause" } }]],
+    ["cria uma melodia de órgão", [adds("órgão", "organ")]],
+    ["Desfaz", [undo]],
+    ["não era isso", [undo]],
+    ["desfaz as duas últimas", [undo, undo]],
+    ["refaz", [{ tool: "history", args: { action: "redo" } }]],
+    ["toca", [{ tool: "transport", args: { action: "play" } }]],
+    ["para a música", [{ tool: "transport", args: { action: "pause" } }]],
+    ["toca do começo", [{ tool: "transport", args: { action: "restart" } }]],
+    ["coloca umas cordas", [adds("cordas", "strings")]],
+    ["quero um piano com eco", [adds("piano", "piano"), mix("piano", { echo: 0.25 })]],
+    ["uma linha de baixo sintetizado", [adds("baixo sintetizado", "bass_synth")]],
+    ["adiciona outro teclado", [adds("teclado 2", "electric_piano")]],
+    ["faz um violão dedilhado em mi menor", [song({ key: { tonic: "E", mode: "minor" } }), adds("violão", "pluck")]],
+  ])("%s", async (text, expected) => {
+    const { calls } = await decide(text);
+    expect(calls).toHaveLength(expected.length);
+    expect(calls).toMatchObject(expected);
+    for (const { tool, args } of calls) expect(parseCommand(tool, args)).toMatchObject({ ok: true });
+  });
+
+  it("explica o que não dá para fazer, sem inventar", async () => {
+    const cases: [string, RegExp][] = [
+      ["abaixa as cordas", /Não achei cordas/], ["velocidade 500", /50 a 220/], ["loop de 3 compassos", /1, 2, 4 ou 8/],
+      ["muda o andamento", /Para quantos BPM/], ["muda aquela nota", /Qual nota/], ["sobe a bateria uma oitava", /não tem notas/], ["qual é o tom?", /Lá menor, a 110 BPM/],
+      ["deixa mais quente", /Em qual parte\? A música tem: teclado base, baixo, bateria/], ["bom dia", /Sem a chave do Gemini/], ["gostei do teclado", /Sem a chave/],
+    ];
+    for (const [text, message] of cases) expect(await decide(text)).toMatchObject({ calls: [], text: expect.stringMatching(message) });
+    expect((await decide("abaixa o baixo e tira as cordas")).calls).toMatchObject([mix("baixo", {}), { tool: "ask_user", args: { question: "Não achei cordas na música." } }]);
+  });
+
+  it("usa a parte selecionada quando nenhuma é citada", async () => {
+    const selected = { context: { ...context, selectedPartId: "bateria" } };
+    expect((await decide("mais alto", band, selected)).calls).toMatchObject([mix("bateria", { volume_change_db: 5 })]);
+    expect((await decide("mais alto")).calls).toHaveLength(3);
+  });
+});
+
+describe("canto no modo sem chave", () => {
+  it("usa as notas e batidas captadas em vez de escrever", async () => {
+    const keys = (await decide("quero um teclado base, com arpejo, dedilhando assim", undefined, { capture: sung })).calls;
+    expect(keys).toEqual([{ tool: "add_part", args: { name: "teclado base 2", instrument: "electric_piano", events_from: "captured", repeat_bars: 1 } }]);
+    expect((await decide("a batida é assim", undefined, { capture: beatboxed })).calls).toEqual([call("add_part", { name: "bateria 2", instrument: "drum_kit", events_from: "captured", repeat_bars: 1 })]);
+    expect((await decide("refaz o baixo assim", undefined, { capture: sung })).calls).toEqual([call("replace_part_events", { part_id: "baixo", events_from: "captured", repeat_bars: 1 })]);
+    expect((await decide("transforma o que eu cantei num arpejo de piano", undefined, { capture: sung })).calls).toEqual([call("add_part", { name: "piano", instrument: "piano", events_from: "captured", repeat_bars: 1, pattern: "arpeggio_updown" })]);
+    expect((await decide("troca a bateria por essa aqui", undefined, { capture: beatboxed })).calls).toEqual([call("replace_part_events", { part_id: "bateria", events_from: "captured", repeat_bars: 1 })]);
+    expect((await decide("lá lá lá", undefined, { capture: sung })).calls).toMatchObject([{ tool: "add_part", args: { events_from: "captured" } }]);
+  });
+
+  it("não repete quando a pessoa quer só naquele ponto", async () => {
+    const [once] = (await decide("coloca essa batida só no final", undefined, { capture: beatboxed })).calls;
+    expect(once!.args).not.toHaveProperty("repeat_bars");
+  });
+
+  it("convida a cantar quando a pessoa diz que vai mostrar", async () => {
+    for (const text of ["um teclado base, com arpejo, dedilhando assim", "uma bateria assim: tum tá tum", "vou cantar um baixo"]) {
+      expect((await decide(text)).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: true } }]);
+    }
+    expect((await decide("uma bateria assim", undefined, { capture: sung })).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: true } }]);
+  });
+
+  it("áudio sem texto pede a chave, em uma frase", async () => {
+    const r = await brain.decide({ song: band, context, audio: { mimeType: "audio/wav", base64: "AAAA" }, capture: sung });
+    expect(r).toEqual({ calls: [], text: "Para eu entender a sua voz, falta colocar a chave do Gemini em GEMINI_API_KEY, no arquivo .env." });
+  });
+});
+
+describe("partes escritas sem IA", () => {
+  const keys = [{ tonic: "A", mode: "minor" }, { tonic: "F#", mode: "major" }, { tonic: "D#", mode: "minor" }] as const;
+  const instruments = ["piano", "electric_piano", "organ", "pluck", "synth_lead", "synth_pad", "strings", "bass_synth", "bass_electric", "drum_kit"] as const;
+
+  it("ficam no tom, enchem o loop e passam pelas regras da música", () => {
+    for (const key of keys) for (const loopBars of [1, 2, 4, 8] as const) for (const instrument of instruments) for (const style of ["", "disco", "calma, com acordes"]) {
+      const start: Song = { schema: 1, bpm: 110, key, loopBars, parts: [] };
+      const parsed = parseCommand("add_part", { name: "x", instrument, events_from: "written", ...arrange(instrument, start, style) });
+      expect(parsed.ok && isSongCommand(parsed.command)).toBe(true);
+      const part = songWith([call("add_part", (parsed as { command: { args: unknown } }).command.args)], start).parts[0]!;
+      const starts = [...part.notes, ...part.hits].map((e) => e.startBeat);
+      for (let bar = 0; bar < loopBars; bar++) expect(starts.some((s) => s >= bar * 4 && s < bar * 4 + 4)).toBe(true);
+      expect(Math.max(...starts)).toBeLessThan(loopBars * 4);
+      for (const n of part.notes) expect(isInKey(pitchToMidi(n.pitch)!, key)).toBe(true);
+    }
+  });
+
+  it("o baixo segue os acordes que já tocam", () => {
+    const chords = songWith([call("add_part", {
+      name: "teclado", instrument: "piano", events_from: "written",
+      notes: [["D3", 0], ["F3", 0], ["A3", 0], ["E3", 4], ["G3", 4], ["B3", 4]].map(([pitch, at]) => note(pitch as string, at as number, 4)),
+    })]);
+    expect(chordDegrees(chords)).toEqual([3, 4, 2, 6]);
+    expect(arrange("bass_electric", chords, "").notes!.filter((n) => n.startBeat % 4 === 0).map((n) => n.pitch)).toEqual(["D2", "E1", "C2", "G1"]);
+  });
+
+  it("monta uma música inteira do zero, pedido a pedido", async () => {
+    const store = await openStore();
+    for (const text of ["quero um teclado base", "um baixo acompanhando", "bateria de disco", "abaixa a bateria", "muda pra 118 bpm"]) {
+      const r = await runTurn({ brain, store }, { text, context });
+      expect(r).toMatchObject({ brain: "offline", canUndo: true });
+      expect(r.actions.every((a) => a.ok)).toBe(true);
+    }
+    expect(store.song.parts.map((p) => p.id)).toEqual(["teclado-base", "baixo", "bateria"]);
+    expect(store.song.bpm).toBe(118);
+    expect(store.history.past).toHaveLength(5);
+  });
+});

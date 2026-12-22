@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  phraseBars,
   applyCommand, applyPattern, commit, emptySong, hzToMidi, isAudible, isSongCommand, midiToPitch, parseCommand, pitchToMidi,
   quantizeBeat, redo, snapToKey, startHistory, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
 } from "../src/index.ts";
@@ -121,5 +122,37 @@ describe("mix e histórico", () => {
     expect(redo(h)!.present.bpm).toBe(130);
     expect(redo(commit(h, a))).toBeNull();
     expect(undo(startHistory(a))).toBeNull();
+  });
+});
+
+describe("repetição", () => {
+  const beat: Capture = { notes: [], hits: [{ drum: "kick", startBeat: 4, velocity: 1 }, { drum: "snare", startBeat: 5.5, velocity: 1 }] };
+  const starts = (events: readonly { startBeat: number }[]) => events.map((e) => e.startBeat);
+  const add = (song: Song, args: object) =>
+    must(song, "add_part", { name: "Batida", instrument: "drum_kit", events_from: "captured", ...args }, beat).song;
+
+  it("repete a frase cantada no loop inteiro, na mesma posição do compasso", () => {
+    expect(starts(add(emptySong(), { repeat_bars: 1 }).parts[0]!.hits)).toEqual([0, 1.5, 4, 5.5, 8, 9.5, 12, 13.5]);
+    expect(starts(add(emptySong(), { repeat_bars: 2 }).parts[0]!.hits)).toEqual([4, 5.5, 12, 13.5]);
+    expect(starts(add(emptySong(), {}).parts[0]!.hits)).toEqual([4, 5.5]);
+  });
+  it("mede o tamanho da frase em compassos", () => {
+    const at = (...beats: number[]) => phraseBars(beats.map((startBeat) => ({ startBeat })));
+    expect([at(), at(0, 3.5), at(5, 7), at(3, 4), at(0, 8), at(0, 31)]).toEqual([0, 1, 1, 2, 4, 8]);
+  });
+  it("repete uma parte que já existe", () => {
+    const song = add(emptySong(), {});
+    const id = song.parts[0]!.id;
+    expect(must(song, "edit_notes", { part_id: id, operation: "repeat", repeat_bars: 1 }).song.parts[0]!.hits).toHaveLength(8);
+  });
+  it("aumentar o loop repete as partes; diminuir corta", () => {
+    const song = add(emptySong(), {});
+    const longer = must(song, "set_song", { loop_bars: 8 }).song;
+    expect(starts(longer.parts[0]!.hits)).toEqual([4, 5.5, 20, 21.5]);
+    expect(starts(must(song, "set_song", { loop_bars: 1 }).song.parts[0]!.hits)).toEqual([]);
+    expect(starts(song.parts[0]!.hits)).toEqual([4, 5.5]);
+  });
+  it("fala o tom em português", () => {
+    expect(must(emptySong(), "set_song", { key: { tonic: "D", mode: "minor" } }).message).toContain("Ré menor");
   });
 });

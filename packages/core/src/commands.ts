@@ -9,6 +9,8 @@ export const PATTERNS = ["as_is", "arpeggio_up", "arpeggio_down", "arpeggio_updo
 export type Pattern = (typeof PATTERNS)[number];
 const partId = z.string().min(1).describe("Id of an existing part, exactly as listed in the song state.");
 const stepBeats = z.number().min(0.125).max(4);
+const repeatBars = z.union([z.literal(1), z.literal(2), z.literal(4)]);
+const REPEAT_HELP = "Repeat the phrase to fill the loop. Value: length of the phrase in bars. Use it when the person sang fewer bars than the loop has, unless they want the rest empty.";
 
 const TOOL_SPECS = {
   add_part: {
@@ -22,6 +24,7 @@ const TOOL_SPECS = {
       hits: z.array(HitSchema).max(256).optional().describe(`Only for written drum_kit parts. Drums: ${DRUMS.join(", ")}.`),
       pattern: z.enum(PATTERNS).default("as_is").describe("Turn the notes into an arpeggio or block chords. as_is keeps the rhythm."),
       step_beats: stepBeats.default(0.5).describe("Length of each arpeggio step in beats: 0.5 = eighth note, 0.25 = sixteenth."),
+      repeat_bars: repeatBars.optional().describe(REPEAT_HELP),
     }),
   },
   replace_part_events: {
@@ -31,20 +34,24 @@ const TOOL_SPECS = {
       events_from: z.enum(["captured", "written"]),
       notes: z.array(NoteSchema.omit({ sungHz: true })).max(256).optional(),
       hits: z.array(HitSchema).max(256).optional(),
+      pattern: z.enum(PATTERNS).default("as_is").describe("Same as in add_part."),
+      step_beats: stepBeats.default(0.5),
+      repeat_bars: repeatBars.optional().describe(REPEAT_HELP),
     }),
   },
   edit_notes: {
     description:
-      "Change notes of an existing part. transpose: semitones. shift_note: move one note by semitones, note_index is 0-based and -1 is the last. quantize: strength 0-1 and step_beats grid. arpeggiate: pattern and step_beats. stretch: factor on note lengths (0.5 = shorter). delete_note: note_index.",
+      "Change notes of an existing part. transpose: semitones. shift_note: move one note by semitones, note_index is 0-based and -1 is the last. quantize: strength 0-1 and step_beats grid. arpeggiate: pattern and step_beats. stretch: factor on note lengths (0.5 = shorter). delete_note: note_index. repeat: take the first repeat_bars bars that have music and repeat them to fill the loop.",
     schema: z.object({
       part_id: partId,
-      operation: z.enum(["transpose", "shift_note", "quantize", "arpeggiate", "stretch", "delete_note"]),
+      operation: z.enum(["transpose", "shift_note", "quantize", "arpeggiate", "stretch", "delete_note", "repeat"]),
       semitones: z.number().int().min(-36).max(36).optional(),
       note_index: z.number().int().min(-1).optional(),
       strength: z.number().min(0).max(1).optional(),
       step_beats: stepBeats.optional(),
       pattern: z.enum(PATTERNS).optional(),
       factor: z.number().min(0.1).max(8).optional(),
+      repeat_bars: repeatBars.optional(),
     }),
   },
   set_instrument: {
@@ -66,7 +73,7 @@ const TOOL_SPECS = {
   },
   remove_part: { description: "Delete a part. For 'tira' or 'silencia' prefer mix_part with muted=true.", schema: z.object({ part_id: partId }) },
   set_song: {
-    description: "Change tempo, key or loop length. Only send the fields that change. Changing the key does not transpose existing notes.",
+    description: "Change tempo, key or loop length. Only send the fields that change. Changing the key does not transpose existing notes. A longer loop repeats every existing part to fill the new bars; a shorter one cuts them.",
     schema: z.object({
       bpm: z.number().min(BPM_RANGE.min).max(BPM_RANGE.max).optional(),
       key: KeySchema.optional(),

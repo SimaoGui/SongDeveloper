@@ -1,5 +1,5 @@
 import type { Command, Pattern, ToolArgs } from "./commands.ts";
-import { midiToPitch, pitchToMidi, quantizeBeat } from "./music.ts";
+import { keyLabel, midiToPitch, pitchToMidi, quantizeBeat } from "./music.ts";
 import {
   BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, loopBeats,
   type Hit, type Note, type Part, type Song,
@@ -32,6 +32,40 @@ export function fitHits(hits: readonly Hit[], total: number): Hit[] {
   return hits.filter((h) => h.startBeat < total).map((h) => ({ ...h, startBeat: round(h.startBeat) })).sort(byStart).slice(0, MAX_EVENTS_PER_PART);
 }
 
+/** Repete os eventos até preencher o loop novo. As partes acompanham o loop quando ele cresce. */
+function repeatEvents<T extends { startBeat: number }>(events: readonly T[], from: number, to: number): T[] {
+  return Array.from({ length: Math.ceil(to / from) }, (_, i) => events.map((e) => ({ ...e, startBeat: e.startBeat + i * from }))).flat();
+}
+
+/** Quantos compassos a frase ocupa (1, 2, 4 ou 8), do primeiro ao último compasso com som. */
+export function phraseBars(events: readonly { startBeat: number }[]): number {
+  if (events.length === 0) return 0;
+  const bars = events.map((e) => Math.floor(e.startBeat / BEATS_PER_BAR));
+  const span = Math.max(...bars) - Math.min(...bars) + 1;
+  return [1, 2, 4].find((n) => span <= n) ?? 8;
+}
+
+/**
+ * Repete uma frase de `bars` compassos até preencher o loop, a partir do primeiro compasso com som.
+ * Cada repetição cai na mesma posição do compasso em que foi cantada.
+ */
+export function repeatPhrase<T extends { startBeat: number; beats?: number }>(events: readonly T[], bars: number, total: number): T[] {
+  const length = bars * BEATS_PER_BAR;
+  if (events.length === 0 || length >= total) return [...events];
+  const from = Math.floor(Math.min(...events.map((e) => e.startBeat)) / BEATS_PER_BAR) * BEATS_PER_BAR;
+  const phrase = events
+    .filter((e) => e.startBeat < from + length)
+    .map((e) => (e.beats === undefined ? e : { ...e, beats: Math.min(e.beats, length) }));
+  const out: T[] = [];
+  for (let shift = -Math.ceil(from / length) * length; from + shift < total; shift += length) {
+    for (const e of phrase) {
+      const startBeat = e.startBeat + shift;
+      if (startBeat >= 0 && startBeat < total) out.push({ ...e, startBeat });
+    }
+  }
+  return out;
+}
+
 /**
  * Arpejo: em cada compasso, percorre as notas daquele compasso em passos iguais.
  * Um compasso sem notas repete o conjunto do anterior, para a base não sumir.
@@ -62,7 +96,7 @@ export function applyPattern(notes: readonly Note[], pattern: Pattern, step: num
 }
 
 function resolveEvents(
-  args: Pick<ToolArgs<"add_part">, "events_from" | "notes" | "hits">, drums: boolean, ctx: ApplyContext, total: number,
+  args: ToolArgs<"replace_part_events"> | ToolArgs<"add_part">, drums: boolean, ctx: ApplyContext, total: number,
 ): { notes: Note[]; hits: Hit[]; source: Part["source"] } | string {
   const captured = args.events_from === "captured";
   if (captured && !ctx.capture) return "não há nada cantado nesta fala para usar";
@@ -72,7 +106,13 @@ function resolveEvents(
     if (!captured) return drums ? "a parte de bateria veio sem batidas" : "a parte veio sem notas";
     return drums ? "não identifiquei batidas no que você fez" : "não identifiquei notas no que você cantou";
   }
-  return { notes, hits, source: captured ? (drums ? "boca" : "canto") : "escrita" };
+  const bars = args.repeat_bars ?? total / BEATS_PER_BAR;
+  const shaped = applyPattern(repeatPhrase(notes, bars, total), args.pattern, args.step_beats, total);
+  return {
+    notes: fitNotes(shaped, total),
+    hits: fitHits(repeatPhrase(hits, bars, total), total),
+    source: captured ? (drums ? "boca" : "canto") : "escrita",
+  };
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -90,10 +130,9 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     const drums = a.instrument === "drum_kit";
     const events = resolveEvents(a, drums, ctx, total);
     if (typeof events === "string") return fail(events);
-    const notes = drums ? [] : fitNotes(applyPattern(events.notes, a.pattern, a.step_beats, total), total);
     const part: Part = {
       id: ctx.newId(), name: a.name, instrument: a.instrument, source: events.source,
-      volumeDb: -6, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0, notes, hits: events.hits,
+      volumeDb: -6, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0, notes: events.notes, hits: events.hits,
     };
     return done({ ...song, parts: [...song.parts, part] }, `Adicionei ${a.name} (${INSTRUMENT_LABELS[a.instrument]}) com ${describeEvents(part)}.`);
   }
@@ -102,9 +141,19 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     const { bpm, key, loop_bars } = command.args;
     if (bpm === undefined && !key && !loop_bars) return fail("nenhuma mudança informada");
     const next: Song = { ...song, bpm: bpm ?? song.bpm, key: key ?? song.key, loopBars: loop_bars ?? song.loopBars };
+    const newTotal = loopBeats(next);
+    if (newTotal !== total) {
+      next.parts = song.parts.map((p) => ({
+        ...p,
+        notes: fitNotes(repeatEvents(fitNotes(p.notes, total), total, newTotal), newTotal),
+        hits: fitHits(repeatEvents(fitHits(p.hits, total), total, newTotal), newTotal),
+      }));
+      const crowded = song.parts.find((p) => Math.max(p.notes.length, p.hits.length) * Math.max(1, newTotal / total) > MAX_EVENTS_PER_PART);
+      if (crowded) return fail(`${crowded.name} tem notas demais para repetir em ${loop_bars} compassos`);
+    }
     const changes: string[] = [];
     if (bpm !== undefined) changes.push(`andamento em ${bpm} BPM`);
-    if (key) changes.push(`tom de ${key.tonic} ${key.mode === "major" ? "maior" : "menor"}`);
+    if (key) changes.push(`tom de ${keyLabel(key)}`);
     if (loop_bars) changes.push(`loop de ${plural(loop_bars, "compasso", "compassos")}`);
     return done(next, `Mudei: ${changes.join(", ")}.`);
   }
@@ -153,6 +202,13 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
       if (a.operation === "quantize" && part.hits.length > 0) {
         const grid = a.step_beats ?? 0.25;
         return update({ hits: fitHits(part.hits.map((h) => ({ ...h, startBeat: quantizeBeat(h.startBeat, grid, a.strength ?? 1) % total })), total) }, `Ajustei ${part.name} ao tempo.`);
+      }
+      if (a.operation === "repeat") {
+        if (!a.repeat_bars) return fail("faltou dizer quantos compassos repetir");
+        if (a.repeat_bars * BEATS_PER_BAR >= total) return fail("a frase já ocupa o loop inteiro");
+        const notes = fitNotes(repeatPhrase(part.notes, a.repeat_bars, total), total);
+        const hits = fitHits(repeatPhrase(part.hits, a.repeat_bars, total), total);
+        return update({ notes, hits }, `Repeti ${part.name} no loop inteiro.`);
       }
       if (part.notes.length === 0) return fail(`${part.name} não tem notas para editar`);
       const index = a.note_index === undefined ? null : a.note_index === -1 ? part.notes.length - 1 : a.note_index;

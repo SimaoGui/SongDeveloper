@@ -1,0 +1,435 @@
+import {
+  BPM_RANGE, isInKey, LOOP_BARS, pitchToMidi, TONICS, type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song,
+  phraseBars,
+} from "@songdev/core";
+import { arrange } from "./arrange.ts";
+import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
+import { partIdFor, plain } from "./ids.ts";
+
+const NEEDS_KEY = "Para eu entender a sua voz, falta colocar a chave do Gemini em GEMINI_API_KEY, no arquivo .env.";
+const HELP = "Sem a chave do Gemini eu só entendo pedidos simples, como “coloca uma bateria”, “abaixa o baixo” ou “desfaz”.";
+
+/** Atende pedidos simples por escrito, sem IA, para experimentar o app sem chave. */
+export class OfflineBrain implements Brain {
+  readonly kind = "offline";
+  readonly model = null;
+
+  async decide(input: BrainInput): Promise<BrainDecision> {
+    // As regras dão sempre a mesma resposta; tentar de novo não ajuda.
+    if (input.retry) return { calls: [] };
+    if (!input.text) return { calls: [], text: NEEDS_KEY };
+    return new Reader(input).read(input.text);
+  }
+}
+
+const NUMBERS: Record<string, number> = {
+  dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13,
+  catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30,
+  quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90, cem: 100, cento: 100, duzentos: 200,
+};
+const words = (from: number, to: number) => Object.keys(NUMBERS).filter((w) => NUMBERS[w]! >= from && NUMBERS[w]! <= to).join("|");
+const SMALL = `(?:${words(2, 9)})`;
+const BELOW_100 = `(?:(?:${words(20, 90)})(?: e ${SMALL})?|${words(10, 19)}|${SMALL})`;
+const NUMBER_WORDS = new RegExp(`\\b(?:(?:${words(100, 200)})(?: e ${BELOW_100})?|${BELOW_100})\\b`, "g");
+
+/** "cento e vinte" vira "120", antes de o "e" separar os pedidos. */
+export const digits = (text: string): string =>
+  text.replace(NUMBER_WORDS, (found) => String(found.split(" e ").reduce((sum, word) => sum + NUMBERS[word]!, 0)));
+
+const INSTRUMENT_WORDS: { instrument: InstrumentId; name: string; pattern: RegExp }[] = [
+  { instrument: "bass_synth", name: "baixo sintetizado", pattern: /\bbaixo (?:sintetizado|synth|eletronico)\b|\b808\b|\bsub\b/ },
+  { instrument: "electric_piano", name: "teclado", pattern: /\bpiano eletrico\b|\bteclad\w+\b|\brhodes\b/ },
+  { instrument: "piano", name: "piano", pattern: /\bpiano\b/ },
+  { instrument: "organ", name: "órgão", pattern: /\borgao\b|\bsanfona\b|\bacordeao\b/ },
+  { instrument: "synth_pad", name: "pad", pattern: /\bpad\b|\bcama\b|\bcolchao\b|\batmosfera\b/ },
+  { instrument: "strings", name: "cordas", pattern: /\bcordas\b|\bviolinos?\b|\borquestra\b/ },
+  { instrument: "synth_lead", name: "sintetizador", pattern: /\bsintetizador\b|\bsynth\b|\blead\b|\bflauta\b|\bmelodia\b(?! d[eo] )/ },
+  { instrument: "drum_kit", name: "bateria", pattern: /\bbateria\b|\bbatida\b|\bbeat\b|\bpercussao\b|\blevada\b(?! de)|\bbumbo\b/ },
+  { instrument: "bass_electric", name: "baixo", pattern: /\b(?:contra)?baixo\b/ },
+  { instrument: "pluck", name: "dedilhado", pattern: /\bviolao\b|\bguitarra\b|\bcavaquinho\b|\bharpa\b/ },
+];
+/** Nome com acento quando a pessoa usou outra palavra para o mesmo som. */
+const SPOKEN_NAMES: Record<string, string> = {
+  violao: "violão", guitarra: "guitarra", cavaquinho: "cavaquinho", harpa: "harpa", sanfona: "sanfona", acordeao: "acordeão",
+  flauta: "flauta", melodia: "melodia", violino: "violino", violinos: "violinos", contrabaixo: "contrabaixo",
+};
+const FAMILIES: InstrumentId[][] = [["bass_electric", "bass_synth"], ["electric_piano", "piano", "organ"], ["synth_lead", "synth_pad"]];
+
+interface Mention { instrument: InstrumentId; name: string; index: number }
+function instrumentsIn(text: string): Mention[] {
+  const found: Mention[] = [];
+  let rest = text;
+  for (const { instrument, name, pattern } of INSTRUMENT_WORDS) {
+    const match = pattern.exec(rest);
+    if (!match) continue;
+    found.push({ instrument, name: SPOKEN_NAMES[match[0]] ?? name, index: match.index });
+    // Apaga o trecho lido para "piano elétrico" não contar também como piano.
+    rest = rest.slice(0, match.index) + " ".repeat(match[0].length) + rest.slice(match.index + match[0].length);
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
+
+const PITCH_CLASSES: Record<string, number> = { do: 0, re: 2, mi: 4, fa: 5, sol: 7, la: 9, si: 11 };
+const NOTE = "(do|re|mi|fa|sol|la|si)(?: (sustenido|bemol)|(#))?";
+const KEY_WITH_MODE = new RegExp(`\\b${NOTE} (maior|menor)\\b`);
+const KEY_AFTER_TOM = new RegExp(`\\btom\\b(?: da musica)? (?:para|pra|de|em) ${NOTE}$`);
+const TONIC_NAMES = ["Dó", "Dó#", "Ré", "Ré#", "Mi", "Fá", "Fá#", "Sol", "Sol#", "Lá", "Lá#", "Si"];
+
+function keyIn(text: string, mode: Mode): Key | null {
+  const m = KEY_WITH_MODE.exec(text) ?? KEY_AFTER_TOM.exec(text);
+  if (!m) return null;
+  const shift = m[2] === "bemol" ? -1 : m[2] === "sustenido" || m[3] ? 1 : 0;
+  return { tonic: TONICS[(PITCH_CLASSES[m[1]!]! + shift + 12) % 12]!, mode: m[4] === "maior" ? "major" : m[4] === "menor" ? "minor" : mode };
+}
+
+const ORDINALS = ["primeira", "segunda", "terceira", "quarta", "quinta", "sexta", "setima", "oitava"];
+const NOTE_REF = new RegExp(`\\b(?:(ultima|${ORDINALS.join("|")}) not(?:a|inha)|not(?:a|inha) (\\d+)|not(?:a|inha) (?:do|no) (final|fim))\\b`);
+
+const ALL = /\b(tudo|todos|todas|todo mundo|musica|geral)\b/;
+const SHOWN = /\b(assim|(desse|deste) jeito|(dessa|desta) forma|cantei|cantar|mostrar|essas notas|ess[ae] aqui|isso aqui|tan tan|tum ta|la la)\b/;
+const CHANGE = /\b(troca\w*|troque|muda\w*|mude|substitu\w+|transforma\w*|vira)\b/;
+const MUTE = /\b(tira\w*|tire|silencia\w*|silencie|muta\w*|cala|desliga\w*|corta)\b|^(?:(?:deixa|fica|toca) )?sem\b/;
+const REMOVE = /\b(apaga\w*|apague|delet\w+|exclu\w+|remov\w+|joga fora)\b/;
+const UNMUTE = /\b(volta|voltar|traz|liga|religa|devolve|desmuta)\b/;
+const UP = /\b(aument\w+|sobe|subir|suba|levanta|mais alt[oa]|mais forte|mais volume)\b/;
+const DOWN = /\b(abaix[ae]\w*|baix[ae]|diminu\w+|reduz\w*|quieto|baixinh[oa]|mais frac[oa]|mais suave|menos volume)\b/;
+const DARKER = /\b(escur\w+|abafad\w+|fechad\w+|quente|quentinh\w+)\b/;
+const BRIGHTER = /\b(clar[oa]|brilhante|brilho|abert[oa])\b/;
+const REVERB = /\b(reverb\w*|ambiencia)\b/;
+const ECHO = /\b(eco|delay)\b/;
+const ADD = /\b(quero|queria|gostaria|preciso|coloca\w*|coloque|bota\w*|poe|ponha|adiciona\w*|adicione|acrescent\w+|cria\w*|crie|faz\w*|faca|inclu\w+|entra|manda|comeca|toca|monta|escreve|compoe|mete|joga|agora)\b/;
+/** Um artigo indefinido antes do instrumento mostra que é parte nova: "um baixo", "uma linha de baixo". */
+const NEW = /\b(?:um|uma|outro|outra|num|numa) (?:(?:arpejo|acorde|solo|ritmo|levada|linha|base|melodia|riff|som) (?:de|com|no) )?(?:\w+ )?$/;
+
+/** "um pouco", sem quantidade, "muito". */
+const amount = (text: string, little: number, normal: number, much: number): number =>
+  /\b(pouco|pouquinho|tiquinho|leve\w*|tico)\b/.test(text) ? little : /\b(muito|bem|bastante|demais)\b/.test(text) ? much : normal;
+const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
+const round = (value: number): number => Math.round(value * 100) / 100;
+
+type Target = Pick<Part, "id" | "name" | "instrument"> & Partial<Part>;
+type Action = (target: Target) => ToolCall[];
+/** null: não entendi. Texto: entendi, mas não dá para fazer. */
+type Reading = ToolCall[] | string | null;
+
+const arpeggioIn = (text: string): Pattern => (/\bsub(indo|ida)\b/.test(text) ? "arpeggio_up" : /\bdesc(endo|ida)\b/.test(text) ? "arpeggio_down" : "arpeggio_updown");
+
+/** Lê um pedido, dividido em trechos ("abaixa o baixo" e "tira a bateria"). */
+class Reader {
+  #input: BrainInput;
+  #song: Song;
+  #parts: Target[];
+  #text = "";
+  /** Última parte citada, para "e coloca eco" valer para ela. */
+  #last: Target | undefined;
+  /** Última ação, para "abaixa o baixo e a bateria". */
+  #again: Action | undefined;
+  /** Partes criadas neste pedido: "com arpejo" já entrou na hora de escrever as notas. */
+  #added = new Set<Target>();
+  /** Nota citada em um trecho sem ação: "a última nota do teclado, sobe ela". */
+  #note: number | undefined;
+
+  constructor(input: BrainInput) {
+    this.#input = input;
+    this.#song = input.song;
+    this.#parts = [...input.song.parts];
+  }
+
+  read(request: string): BrainDecision {
+    // "é" viraria "e" sem o acento e separaria "a batida é assim" em dois pedidos.
+    this.#text = digits(plain(request.replace(/(^|\s)é(?=\s|$)/gi, " ")).replace(/["“”'!?:…]/g, " ").replace(/\s+/g, " ").trim())
+      .replace(/\b(por favor|por gentileza|entao|ai|ne)\b/g, " ")
+      // "mais baixo" fala de volume; sem trocar, pareceria o instrumento.
+      .replace(/\b(mais|bem|muito|tao) baix[oa]\b/g, "$1 quieto")
+      .replace(/\s+/g, " ").trim();
+    const clauses = this.#text.split(/\s*(?:[,;.]|\be tambem\b|\be depois\b|\bdepois\b|\bmas\b|\be\b)\s*/).filter(Boolean);
+    const calls: ToolCall[] = [];
+    const problems: string[] = [];
+    for (const clause of clauses) {
+      const reading = this.#clause(clause);
+      if (typeof reading === "string") problems.push(reading);
+      else if (reading) calls.push(...reading);
+      // Falta o canto: o pedido inteiro volta junto com ele.
+      if (calls.at(-1)?.tool === "ask_user") return { calls };
+    }
+    const { capture } = this.#input;
+    if (calls.length === 0 && problems.length === 0 && capture) {
+      // Cantou e escreveu algo que não entendo: o canto em si já é um pedido.
+      if (capture.notes.length > 0) calls.push(...this.#add({ instrument: "electric_piano", name: "teclado", index: 0 }));
+      else if (capture.hits.length > 0) calls.push(...this.#add({ instrument: "drum_kit", name: "bateria", index: 0 }));
+    }
+    if (calls.length === 0) return { calls, text: problems[0] ?? HELP };
+    if (problems.length > 0) calls.push({ tool: "ask_user", args: { question: problems[0] } });
+    return { calls };
+  }
+
+  #clause(c: string): Reading {
+    const mentions = instrumentsIn(c);
+    if (/\b(qual|que|quantos?)\b.*\b(tom|bpm|andamento|velocidade)\b/.test(c)) {
+      const { key, bpm } = this.#song;
+      return `A música está em ${TONIC_NAMES[TONICS.indexOf(key.tonic)]} ${key.mode === "major" ? "maior" : "menor"}, a ${bpm} BPM.`;
+    }
+    if (/\b(do comeco|do inicio|recomeca\w*|reinicia\w*)\b|\bvolta (para o|pro|ao) (comeco|inicio)\b/.test(c)) return [{ tool: "transport", args: { action: "restart" } }];
+    if (/^(para|pare|parar|pausa|pausar|pause|stop|espera)( (a musica|o som|o loop|tudo|agora|de tocar|um pou(co|quinho)|um instante))*$/.test(c)) return [{ tool: "transport", args: { action: "pause" } }];
+    if (/^(agora )?(pode )?(toca|tocar|play|da (o )?play|solta|continua|roda|comeca)( (a musica|o som|o loop|tudo|agora|de novo|(pra|para) (eu ouvir|mim|gente)))*$/.test(c)) return [{ tool: "transport", args: { action: "play" } }];
+    if (/\b(refaz\w*|refaca)\b/.test(c) && mentions.length === 0) return [{ tool: "history", args: { action: "redo" } }];
+    if (/\b(desfaz\w*|desfaca|cancela|anula)\b|\bvolta(r)? atras\b|\bvolta (como|ao que)\b|\bnao era isso\b|^volta$/.test(c)) {
+      const times = clamp(Number(/\b(\d+)\b/.exec(c)?.[1] ?? 1), 1, 10);
+      return Array.from({ length: times }, () => ({ tool: "history", args: { action: "undo" } }));
+    }
+
+    const key = keyIn(c, this.#song.key.mode);
+    if (key) {
+      this.#song = { ...this.#song, key };
+      const change = { tool: "set_song", args: { key } };
+      if (!mentions[0] || !this.#isNew(c, mentions[0])) return [change];
+      const { tonic, mode } = this.#input.song.key;
+      const added = this.#addWithMix(c, mentions[0]);
+      return key.tonic === tonic && key.mode === mode ? added : [change, ...added];
+    }
+    return this.#songChange(c) ?? this.#partChange(c, mentions);
+  }
+
+  /** Andamento e tamanho do loop. */
+  #songChange(c: string): Reading {
+    if (/\b(ajust|acert|alinh|encaix|quantiz|arrum)\w*/.test(c)) return null;
+    const bars = /\bloop\b.*?\b(\d+)\b/.exec(c)?.[1] ?? /\b(\d+|um) compassos?\b/.exec(c)?.[1];
+    if (bars) {
+      const loopBars = LOOP_BARS.find((n) => n === (bars === "um" ? 1 : Number(bars)));
+      if (!loopBars) return "O loop pode ter 1, 2, 4 ou 8 compassos.";
+      this.#song = { ...this.#song, loopBars };
+      return [{ tool: "set_song", args: { loop_bars: loopBars } }];
+    }
+    const aboutTempo = /\b(bpm|andamento|velocidade|tempo|batidas por minuto)\b/.test(c);
+    const number = /\b(\d{2,3})\b/.exec(c)?.[1];
+    let bpm: number;
+    if (aboutTempo && number) bpm = Number(number);
+    else {
+      const faster = /\b(aceler\w+|mais rapid\w+|mais depressa|mais ligeir\w+)\b/.test(c) || (aboutTempo && UP.test(c));
+      const slower = /\b(desaceler\w+|mais lent\w+|mais devagar)\b/.test(c) || (aboutTempo && DOWN.test(c));
+      if (!faster && !slower) return aboutTempo && CHANGE.test(c) ? "Para quantos BPM? Escreva, por exemplo, “120 BPM”." : null;
+      const factor = 1 + (slower ? -1 : 1) * amount(c, 0.05, 0.1, 0.2);
+      bpm = clamp(Math.round(this.#song.bpm * factor), BPM_RANGE.min, BPM_RANGE.max);
+    }
+    if (bpm < BPM_RANGE.min || bpm > BPM_RANGE.max) return `O andamento vai de ${BPM_RANGE.min} a ${BPM_RANGE.max} BPM.`;
+    this.#song = { ...this.#song, bpm };
+    return [{ tool: "set_song", args: { bpm } }];
+  }
+
+  #partChange(c: string, mentions: Mention[]): Reading {
+    const mention = mentions[0];
+    if (mention && this.#isNew(c, mention)) return this.#addWithMix(c, mention);
+
+    if (/\b(refaz\w*|refaca|regrava\w*)\b/.test(c)) return this.#on(c, (part) => [this.#replace(part)]);
+    if (/\b(ajust|acert|alinh|encaix|quantiz|arrum)\w*/.test(c)) return this.#on(c, (part) => [edit(part, { operation: "quantize", strength: 1, step_beats: 0.25 })]);
+    const note = this.#noteChange(c);
+    if (note) return note;
+
+    const swap = /^(.*)\bcom (?:o )?som de\b(.*)$/.exec(c) ?? (CHANGE.test(c) ? /^(.*)\b(?:por|para|pra|pro|em|num|numa)\b(.*)$/.exec(c) : null);
+    const next = swap && instrumentsIn(swap[2]!)[0]?.instrument;
+    if (next) {
+      return this.#on(swap[1]!, (part) => {
+        const instrument = next === "synth_lead" && FAMILIES[0]!.includes(part.instrument) ? "bass_synth" : next;
+        return [{ tool: "set_instrument", args: { part_id: part.id, instrument } }];
+      });
+    }
+    if (CHANGE.test(c) && mention && SHOWN.test(c)) return this.#on(c, (part) => [this.#replace(part)]);
+    if (/\bnotas?\b/.test(c)) {
+      if (/\b(curt|picad)\w+/.test(c)) return this.#on(c, (part) => [edit(part, { operation: "stretch", factor: 0.5 })]);
+      if (/\b(comprid|long|ligad)\w+/.test(c)) return this.#on(c, (part) => [edit(part, { operation: "stretch", factor: 1.5 })]);
+    }
+
+    const pitch = this.#transpose(c);
+    if (pitch) return pitch;
+    if (/\b(arpej|dedilh|acorde)\w*/.test(c) && !mention && this.#last && this.#added.has(this.#last)) return [];
+    if (/\b(arpej|dedilh)\w*/.test(c) && (mention || !ADD.test(c))) return this.#on(c, (part) => [edit(part, { operation: "arpeggiate", pattern: arpeggioIn(c), step_beats: /\brapid/.test(c) ? 0.25 : 0.5 })]);
+    if (/\bacordes?\b/.test(c) && CHANGE.test(c)) return this.#on(c, (part) => [edit(part, { operation: "arpeggiate", pattern: "block_chords" })]);
+    if (REMOVE.test(c)) return this.#on(c, (part) => [{ tool: "remove_part", args: { part_id: part.id } }]);
+
+    const mix = this.#mix(c);
+    if (mix) return this.#on(c, mix, /\bvolume\b/.test(c) || UP.test(c) || DOWN.test(c));
+    if (/\b(mais chei[oa]|encorpad[oa])\b/.test(c)) return this.#add({ instrument: "synth_pad", name: "pad", index: 0 });
+
+    if (this.#again && mention && !ADD.test(c)) return this.#on(c, this.#again);
+    if (mention && (ADD.test(c) || SHOWN.test(c) || mention.index === 0)) return this.#addWithMix(c, mention);
+    if (ADD.test(c)) {
+      if (/\bdedilhado\b/.test(c)) return this.#addWithMix(c, { instrument: "pluck", name: "dedilhado", index: 0 });
+      if (/\b(base|arpejo)\b/.test(c)) return this.#addWithMix(c, { instrument: "electric_piano", name: "teclado", index: 0 });
+      if (/\bacordes?\b/.test(c)) return this.#addWithMix(c, { instrument: "piano", name: "piano", index: 0 });
+    }
+    if (CHANGE.test(c) && /\bnota\b/.test(c)) return "Qual nota, e de qual instrumento? Escreva, por exemplo, “a última nota do teclado mais aguda”.";
+    // "O teclado saiu torto, ajusta no tempo": a ação vem no trecho seguinte.
+    const target = mention && this.#resolve(c);
+    if (target && typeof target !== "string") this.#last = target;
+    return null;
+  }
+
+  #isNew(c: string, mention: Mention): boolean {
+    // "Transforma o que eu cantei num teclado" cria uma parte; "transforma o piano num teclado" só troca o som.
+    const changing = CHANGE.test(c) && !(/\bcantei\b|\b(essas|minhas) notas\b/.test(this.#text) && this.#input.capture);
+    return NEW.test(c.slice(0, mention.index)) && !changing && !MUTE.test(c.slice(0, mention.index)) && !REMOVE.test(c);
+  }
+
+  /** Efeitos, timbre, volume, solo e mudo. Devolve null se o trecho não fala disso. */
+  #mix(c: string, isNew = false): Action | null {
+    const set = (args: (part: Target) => Record<string, unknown>): Action => (part) => [{ tool: "mix_part", args: { part_id: part.id, ...args(part) } }];
+    for (const [effect, pattern] of [["reverb", REVERB], ["echo", ECHO]] as const) {
+      if (!pattern.test(c)) continue;
+      if (MUTE.test(c) || REMOVE.test(c) || /\bsem\b/.test(c)) return set(() => ({ [effect]: 0 }));
+      const change = (DOWN.test(c) || /\bmenos\b/.test(c) ? -1 : 1) * amount(c, 0.1, 0.25, 0.4);
+      return set((part) => ({ [effect]: round(clamp((part[effect] ?? 0) + change, 0, 1)) }));
+    }
+    if (DARKER.test(c) || BRIGHTER.test(c)) {
+      const darker = DARKER.test(c) !== /\bmenos\b/.test(c);
+      const change = (darker ? 1 : -1) * amount(c, 0.15, 0.3, 0.5);
+      return set((part) => ({ darkness: round(clamp((part.darkness ?? 0) + change, 0, 1)) }));
+    }
+    if (UP.test(c) || DOWN.test(c)) {
+      const db = Number(/\b(\d+) ?(db|decibeis)\b/.exec(c)?.[1] ?? amount(c, 3, 5, 9));
+      return set(() => ({ volume_change_db: UP.test(c) ? db : -db }));
+    }
+    if (isNew) return null;
+    if (/\bsolo\b|\bsozinh[oa]\b|\bisola\b|\bso (o|a|os|as) |\b(somente|apenas)\b/.test(c)) return set(() => ({ solo: !MUTE.test(c) }));
+    if (MUTE.test(c)) return set(() => ({ muted: true }));
+    if (UNMUTE.test(c)) return set((part) => ({ muted: false, ...(part.solo && { solo: false }) }));
+    return null;
+  }
+
+  #transpose(c: string): Reading {
+    const unit = /\b(?:(\d+|um|uma|meio) )?(oitavas?|semitons?|semitom|tom|tons)\b/.exec(c);
+    const higher = /\bagud\w+/.test(c) || UP.test(c) || /\bacima\b/.test(c);
+    const lower = /\b(mais|bem|muito) grave\b|\b(desce|descer|desca|abaixo)\b/.test(c) || DOWN.test(c);
+    const onlyPitchWords = /\bagud\w+|\b(mais|bem|muito) grave\b/.test(c);
+    if ((!unit && !onlyPitchWords) || higher === lower) return null;
+    const size = !unit || unit[2]!.startsWith("oitava") ? 12 : unit[2]!.startsWith("semi") || unit[1] === "meio" ? 1 : 2;
+    const semitones = (lower ? -1 : 1) * size * (Number(unit?.[1]) || 1);
+    if (Math.abs(semitones) > 36) return "Dá para subir ou descer no máximo três oitavas de uma vez.";
+
+    const target = this.#resolve(c);
+    if (typeof target === "string") return target;
+    if (target && !ALL.test(c)) {
+      return target.instrument === "drum_kit" ? "A bateria não tem notas para subir ou descer." : [edit(target, { operation: "transpose", semitones })];
+    }
+    const melodic = this.#parts.filter((p) => p.instrument !== "drum_kit");
+    const calls = melodic.map((p) => edit(p, { operation: "transpose", semitones }));
+    if (semitones % 12 !== 0) {
+      const tonic = TONICS[(TONICS.indexOf(this.#song.key.tonic) + semitones + 48) % 12]!;
+      this.#song = { ...this.#song, key: { ...this.#song.key, tonic } };
+      calls.push({ tool: "set_song", args: { key: this.#song.key } });
+    }
+    return calls.length > 0 ? calls : "Ainda não há notas para subir ou descer.";
+  }
+
+  /** Muda ou apaga uma nota só. Devolve null se o trecho não fala de uma nota ou não diz o que fazer com ela. */
+  #noteChange(c: string): Reading {
+    const ref = NOTE_REF.exec(c);
+    const index = !ref ? this.#note : ref[1] === "ultima" || ref[3] ? -1 : ref[1] ? ORDINALS.indexOf(ref[1]) : Number(ref[2]) - 1;
+    this.#note = undefined;
+    // "... e abaixa o baixo" já é outro assunto, não a nota de antes.
+    if (index === undefined || (!ref && instrumentsIn(c).length > 0)) return null;
+    const rest = c.replace(NOTE_REF, " ");
+    if (REMOVE.test(rest) || MUTE.test(rest)) return this.#on(rest, (part) => [edit(part, { operation: "delete_note", note_index: index })]);
+    const down = /\bgrave\b|\bdesc[ea]\b/.test(rest) || DOWN.test(rest);
+    if (!down && !/\bagud\w+/.test(rest) && !UP.test(rest)) {
+      this.#note = index;
+      return null;
+    }
+    const unit = /\b(?:(\d+|um|uma|meio) )?(oitava|semitom|semitons|tom|tons)\b/.exec(rest);
+    const size = !unit ? 0 : unit[2] === "oitava" ? 12 : unit[2]!.startsWith("semi") || unit[1] === "meio" ? 1 : 2;
+    return this.#on(rest, (part) => {
+      const semitones = size > 0 ? size * (Number(unit![1]) || 1) : this.#stepInKey(part, index, down);
+      return [edit(part, { operation: "shift_note", note_index: index, semitones: down ? -semitones : semitones })];
+    });
+  }
+
+  /** Distância até a próxima nota do tom, para a correção não soar errada. */
+  #stepInKey(part: Target, index: number, down: boolean): number {
+    const midi = pitchToMidi(part.notes?.at(index)?.pitch ?? "");
+    if (midi === null) return 2;
+    for (let step = 1; step <= 2; step++) if (isInKey(midi + (down ? -step : step), this.#song.key)) return step;
+    return 2;
+  }
+
+  #addWithMix(c: string, mention: Mention): ToolCall[] {
+    const calls = this.#add(mention);
+    const added = calls[0]!.tool === "add_part" ? this.#last : undefined;
+    // Só ajustes de som: "um baixo com eco", "um teclado mais escuro".
+    const rest = c.slice(0, mention.index) + c.slice(mention.index).replace(/^\w+/, "");
+    const mix = added ? this.#mix(rest, true) : null;
+    return added && mix ? [...calls, ...mix(added)] : calls;
+  }
+
+  #add({ instrument, name }: Mention): ToolCall[] {
+    const { capture } = this.#input;
+    const drums = instrument === "drum_kit";
+    const captured = (drums ? capture?.hits.length : capture?.notes.length) ?? 0;
+    this.#again = undefined;
+    if (captured === 0 && SHOWN.test(this.#text)) {
+      const question = drums ? "Pode fazer a batida com a boca que eu escuto." : `Pode cantar a parte: ${name}. Eu transformo em notas.`;
+      return [{ tool: "ask_user", args: { question, needs_capture: true } }];
+    }
+    let label = /\bbase\b/.test(this.#text) && !drums ? `${name} base` : name;
+    const same = this.#parts.filter((p) => plain(p.name).startsWith(plain(label))).length;
+    if (same > 0) label = `${label} ${same + 1}`;
+    const events = captured > 0
+      ? { events_from: "captured", ...this.#fill(drums), ...(/\b(num|um|em) arpejo\b/.test(this.#text) && { pattern: arpeggioIn(this.#text) }) }
+      : { events_from: "written", ...arrange(instrument, this.#song, this.#text) };
+    const part: Target = { id: partIdFor(label, { ...this.#song, parts: this.#parts as Part[] }), name: label, instrument, reverb: 0.15, echo: 0, darkness: 0 };
+    this.#parts.push(part);
+    this.#added.add(part);
+    this.#last = part;
+    return [{ tool: "add_part", args: { name: label, instrument, ...events } }];
+  }
+
+  /** Quem canta mostra a frase uma vez só. Ela se repete até preencher o loop, a não ser que o pedido diga o contrário. */
+  #fill(drums: boolean): { repeat_bars?: number } {
+    const bars = phraseBars((drums ? this.#input.capture?.hits : this.#input.capture?.notes) ?? []);
+    return bars < this.#song.loopBars && !/\bso (no|na|uma vez|aqui)\b/.test(this.#text) ? { repeat_bars: bars } : {};
+  }
+
+  #replace(part: Target): ToolCall {
+    const { capture } = this.#input;
+    const captured = part.instrument === "drum_kit" ? capture?.hits.length : capture?.notes.length;
+    if (captured) return { tool: "replace_part_events", args: { part_id: part.id, events_from: "captured", ...this.#fill(part.instrument === "drum_kit") } };
+    if (SHOWN.test(this.#text)) return { tool: "ask_user", args: { question: `Pode mostrar como fica: ${part.name}.`, needs_capture: true } };
+    // A harmonia vem das outras partes, não da que vai sair.
+    const others = { ...this.#song, parts: this.#song.parts.filter((p) => p.id !== part.id) };
+    const { notes, hits } = arrange(part.instrument, others, this.#text);
+    return { tool: "replace_part_events", args: { part_id: part.id, events_from: "written", notes, hits } };
+  }
+
+  /** Aplica a ação à parte citada no trecho, ou a todas. */
+  #on(c: string, action: Action, allIfNone = false): Reading {
+    if (this.#parts.length === 0) return "A música ainda está vazia. Peça um instrumento, como “coloca um teclado”.";
+    const mentions = instrumentsIn(c);
+    this.#again = action;
+    if (mentions.length === 0 && ALL.test(c)) return this.#parts.flatMap(action);
+    const target = this.#resolve(c);
+    if (typeof target === "string") return target;
+    if (target) {
+      this.#last = target;
+      return action(target);
+    }
+    if (allIfNone) return this.#parts.flatMap(action);
+    return `Em qual parte? A música tem: ${this.#parts.map((p) => p.name).join(", ")}.`;
+  }
+
+  /** Procura pelo nome, depois pelo instrumento, depois pelo contexto. Texto: citou algo que não existe. */
+  #resolve(c: string): Target | string | undefined {
+    const newestFirst = [...this.#parts].reverse();
+    const named = newestFirst
+      .filter((p) => ` ${c} `.includes(` ${plain(p.name)} `))
+      .sort((a, b) => b.name.length - a.name.length)[0];
+    if (named) return named;
+    const mention = instrumentsIn(c)[0];
+    if (mention) {
+      const family = FAMILIES.find((f) => f.includes(mention.instrument)) ?? [mention.instrument];
+      return newestFirst.find((p) => p.instrument === mention.instrument)
+        ?? newestFirst.find((p) => family.includes(p.instrument))
+        ?? `Não achei ${mention.name} na música.`;
+    }
+    return this.#last ?? this.#parts.find((p) => p.id === this.#input.context.selectedPartId) ?? (this.#parts.length === 1 ? this.#parts[0] : undefined);
+  }
+}
+
+const edit = (part: Target, args: Record<string, unknown>): ToolCall => ({ tool: "edit_notes", args: { part_id: part.id, ...args } });

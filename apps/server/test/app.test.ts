@@ -1,0 +1,193 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { ApiError, TurnResponse } from "@songdev/core";
+import { describe, expect, it } from "vitest";
+import { BrainError, createApp, createLog, OfflineBrain, type Brain } from "../src/index.ts";
+import { bass, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
+
+const KEY = "AIzaSyTESTE-chave_que-nao_existe_0123456";
+
+async function setup(brain: Brain = new OfflineBrain(), webDist?: string) {
+  const samplesDir = join(await temporaryDir(), "samples");
+  const logs: string[] = [];
+  const store = await openStore();
+  const app = createApp({ brain, store, samplesDir, log: createLog([KEY], (m) => logs.push(m)), ...(webDist && { webDist }) });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    app.request(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return { app, store, samplesDir, logs, post };
+}
+const error = async (res: Response) => ((await res.json()) as ApiError).error;
+
+describe("rotas", () => {
+  it("GET /api/health e GET /api/song", async () => {
+    const offline = await setup();
+    expect(await (await offline.app.request("/api/health")).json()).toEqual({ ok: true, brain: "offline", model: null });
+    expect(await (await offline.app.request("/api/song")).json()).toEqual({ song: offline.store.song, canUndo: false, canRedo: false });
+    const helium = await setup(fakeBrain());
+    expect(await (await helium.app.request("/api/health")).json()).toEqual({ ok: true, brain: "helium", model: "falso" });
+  });
+
+  it("POST /api/turn entrega texto, áudio, canto e contexto ao cérebro", async () => {
+    const brain = fakeBrain({ calls: [bass()] });
+    const { post, store } = await setup(brain);
+    const audio = { mimeType: "audio/wav", base64: "UklGRg==" };
+    const res = await post("/api/turn", { text: "  um baixo  ", audio, capture: sung, context: { playing: true, positionBeat: 3.5, selectedPartId: "x" } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as TurnResponse;
+    expect(body).toMatchObject({ song: { parts: [{ id: "baixo" }] }, canUndo: true, canRedo: false, brain: "helium", actions: [{ tool: "add_part", ok: true }] });
+    expect(body.song).toEqual(store.song);
+    expect(brain.inputs[0]).toMatchObject({ text: "um baixo", audio, capture: sung, context: { playing: true, positionBeat: 3.5, selectedPartId: "x" } });
+  });
+
+  it("POST /api/command muda, desfaz e recusa", async () => {
+    const { post, store } = await setup();
+    expect(await (await post("/api/command", call("set_song", { bpm: 128 }))).json()).toMatchObject({ song: { bpm: 128 }, canUndo: true, say: "Mudei: andamento em 128 BPM." });
+    expect(await (await post("/api/command", call("transport", { action: "play" }))).json()).toMatchObject({ transport: "play", song: { bpm: 128 } });
+    expect(await (await post("/api/command", call("history", { action: "undo" }))).json()).toMatchObject({ song: { bpm: 110 }, canRedo: true });
+    const before = store.song;
+    const invalid = await post("/api/command", call("set_song", { bpm: 5000 }));
+    expect([invalid.status, await error(invalid)]).toEqual([400, "O andamento precisa ficar entre 50 e 220 BPM."]);
+    expect((await post("/api/command", call("toString", {}))).status).toBe(400);
+    const missing = await post("/api/command", call("remove_part", { part_id: "x" }));
+    expect([missing.status, await error(missing)]).toEqual([422, 'Não achei a parte "x".']);
+    expect(store.song).toBe(before);
+  });
+
+  it("GET e POST /api/samples guardam WAV de verdade e nada fora da pasta", async () => {
+    const { app, post, samplesDir } = await setup();
+    expect(await (await app.request("/api/samples")).json()).toEqual({ recorded: [] });
+    const wav = Buffer.concat([Buffer.from("RIFF\x24\0\0\0WAVEfmt ", "latin1"), Buffer.alloc(40, 7)]);
+    const res = await post("/api/samples", { id: "melodia-01", wavBase64: wav.toString("base64") });
+    expect(await res.json()).toEqual({ recorded: ["melodia-01"] });
+    expect(await readFile(join(samplesDir, "melodia-01.wav"))).toEqual(wav);
+    await writeFile(join(samplesDir, "segredo.wav"), "x");
+    expect(await (await app.request("/api/samples")).json()).toEqual({ recorded: ["melodia-01"] });
+    for (const id of ["../fora", "melodia-../../x", "melodia-01.wav", "outra-01", "melodia-"]) {
+      expect((await post("/api/samples", { id, wavBase64: wav.toString("base64") })).status).toBe(400);
+    }
+    for (const wavBase64 of [Buffer.from("isto não é um wav, só texto comum bem comprido").toString("base64"), "***", "UklGRg=="]) {
+      const bad = await post("/api/samples", { id: "melodia-02", wavBase64 });
+      expect([bad.status, await error(bad)]).toEqual([400, "A gravação não é um arquivo WAV válido."]);
+    }
+  });
+
+  it("responde 404 em JSON para rota desconhecida", async () => {
+    const { app } = await setup();
+    const res = await app.request("/api/nada");
+    expect([res.status, await error(res)]).toEqual([404, "Esse endereço não existe na API."]);
+  });
+});
+
+describe("entrada inválida", () => {
+  it("explica o problema em português e não chama o cérebro", async () => {
+    const brain = fakeBrain();
+    const { post, app } = await setup(brain);
+    const cases: [unknown, RegExp][] = [
+      ["{quebrado", /não é um JSON válido/],
+      [{ context }, /envie texto ou áudio/],
+      [{ text: "   ", context }, /\(text\)/],
+      [{ text: "oi" }, /\(context\)/],
+      [{ text: "oi", context: { playing: "sim", positionBeat: 0 } }, /\(context\.playing\)/],
+      [{ audio: { mimeType: "video/mp4", base64: "AA==" }, context }, /\(audio\.mimeType\)/],
+      [{ text: "oi", context, capture: { notes: [{ pitch: "H9", startBeat: 0, beats: 1 }], hits: [] } }, /altura inválida/],
+    ];
+    for (const [body, message] of cases) {
+      const res = await post("/api/turn", body);
+      expect(res.status).toBe(400);
+      const text = await error(res);
+      expect(text).toMatch(message);
+      expect(text).not.toMatch(/expected|received|Invalid/);
+    }
+    expect((await app.request("/api/turn", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "{}" })).status).toBe(415);
+    expect((await app.request("/api/turn", { method: "POST" })).status).toBe(415);
+    expect(brain.inputs).toHaveLength(0);
+  });
+
+  it("limita o tamanho, com e sem content-length", async () => {
+    const { post, app } = await setup(fakeBrain({ text: "ok" }));
+    expect((await post("/api/turn", { audio: { mimeType: "audio/wav", base64: "A".repeat(14_000_000) }, context })).status).toBe(200);
+    const huge = await post("/api/turn", { audio: { mimeType: "audio/wav", base64: "A".repeat(16_000_000) }, context }, { "Content-Length": "16000100" });
+    expect([huge.status, await error(huge)]).toEqual([413, "O pedido ficou grande demais. Grave um trecho mais curto."]);
+    const chunks = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1024 * 1024)); } });
+    const streamed = await app.request("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: chunks, duplex: "half" } as RequestInit);
+    expect(streamed.status).toBe(413);
+  });
+});
+
+describe("outros sites abertos no navegador", () => {
+  it("só aceita Host local", async () => {
+    const { app } = await setup();
+    const get = (host: string) => app.request("/api/song", { headers: { Host: host } });
+    for (const host of ["localhost:8787", "127.0.0.1:8787", "127.0.0.1", "localhost:5173"]) expect((await get(host)).status).toBe(200);
+    for (const host of ["site.com", "site.com:8787", "127.0.0.1.site.com", "localhost.site.com", "192.168.0.5:8787", "", "a@b"]) expect((await get(host)).status).toBe(403);
+    expect((await app.request("http://site.com/api/song")).status).toBe(403);
+  });
+
+  it("só aceita Origin local e nunca libera qualquer origem", async () => {
+    const { app, post, store } = await setup();
+    for (const Origin of ["http://localhost:5173", "http://127.0.0.1:4173"]) {
+      const res = await post("/api/command", call("set_song", { bpm: 100 }), { Origin });
+      expect([res.status, res.headers.get("access-control-allow-origin")]).toEqual([200, Origin]);
+    }
+    const before = store.song;
+    for (const Origin of ["https://site.com", "null", "http://localhost.site.com", "http://127.0.0.1.nip.io:5173", "file://", "chrome-extension://abc"]) {
+      const res = await post("/api/command", call("set_song", { bpm: 200 }), { Origin });
+      expect([res.status, res.headers.get("access-control-allow-origin")]).toEqual([403, null]);
+      const preflight = await app.request("/api/command", { method: "OPTIONS", headers: { Origin, "Access-Control-Request-Method": "POST" } });
+      expect(preflight.status).toBe(403);
+    }
+    expect(store.song).toBe(before);
+    expect((await app.request("/api/song")).headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("erros internos", () => {
+  it("repassa o erro amigável da IA com o status certo", async () => {
+    const { post, store } = await setup(fakeBrain(() => { throw new BrainError("O Helium demorou demais.", 504, `chave ${KEY}`); }));
+    const res = await post("/api/turn", { text: "oi", context });
+    expect([res.status, await error(res)]).toEqual([504, "O Helium demorou demais."]);
+    expect(store.view().canUndo).toBe(false);
+  });
+
+  it("não vaza chave nem áudio na resposta ou no registro", async () => {
+    const audio = "QUJD".repeat(500);
+    const { post, logs, store } = await setup(fakeBrain(() => { throw new Error(`falhou com ${KEY} e ${audio}`); }));
+    const before = store.song;
+    const res = await post("/api/turn", { audio: { mimeType: "audio/wav", base64: audio }, context });
+    const body = await res.text();
+    expect(res.status).toBe(500);
+    expect(JSON.parse(body)).toEqual({ error: "Algo deu errado no servidor. A música continua como estava." });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("falhou com [chave] e [dados]");
+    expect(body + logs.join()).not.toMatch(/AIza|QUJDQUJD/);
+    expect(store.song).toBe(before);
+  });
+});
+
+describe("tela compilada", () => {
+  it("serve os arquivos sem sair da pasta e sem esconder a API", async () => {
+    const root = await temporaryDir();
+    const dist = join(root, "dist");
+    await mkdir(join(dist, "assets"), { recursive: true });
+    await writeFile(join(dist, "index.html"), "<h1>tela</h1>");
+    await writeFile(join(dist, "assets/app.js"), "app()");
+    await writeFile(join(root, "segredo.txt"), "segredo");
+    const { app } = await setup(new OfflineBrain(), dist);
+    const text = async (path: string) => { const r = await app.request(path); return [r.status, await r.text()]; };
+    expect(await text("/")).toEqual([200, "<h1>tela</h1>"]);
+    expect(await text("/assets/app.js")).toEqual([200, "app()"]);
+    expect(await text("/gravar")).toEqual([200, "<h1>tela</h1>"]);
+    expect((await text("/assets/nada.js"))[0]).toBe(404);
+    expect((await app.request("/api/nada")).status).toBe(404);
+    for (const path of ["/../segredo.txt", "/..%2fsegredo.txt", "/%2e%2e/segredo.txt", "/assets/..%2f..%2fsegredo.txt", "/..%5csegredo.txt", "//segredo.txt"]) {
+      expect((await text(path))[1]).not.toBe("segredo");
+    }
+    expect((await app.request("/", { headers: { Host: "site.com" } })).status).toBe(403);
+  });
+
+  it("sem tela compilada, explica o que fazer", async () => {
+    const { app } = await setup();
+    const res = await app.request("/");
+    expect([res.status, await res.text()]).toEqual([404, expect.stringContaining("npm run dev")]);
+  });
+});

@@ -1,0 +1,45 @@
+# SongDeveloper
+
+Editor de músicas por voz. Você pede um instrumento falando, canta como ele deve soar, e a parte entra no loop que está tocando.
+
+## Como rodar
+
+Precisa do [Node.js](https://nodejs.org) 22 ou mais novo.
+
+```
+npm install
+npm run dev
+```
+
+Abra http://127.0.0.1:5173 no Chrome ou no Edge e use fones de ouvido, para o microfone não gravar a música junto com a sua voz.
+
+## Chave do Gemini
+
+Sem chave, o programa funciona por texto com pedidos simples, e o canto já vira nota. Para falar com ele, crie uma chave em https://aistudio.google.com/apikey e coloque no arquivo `.env`:
+
+```
+GEMINI_API_KEY=sua-chave
+```
+
+Se o `.env` não existir, copie o `.env.example`. A chave fica só no seu computador; não a coloque em outro arquivo nem no Git.
+
+## Provas da Fase 0
+
+1. Com o programa aberto, entre em http://127.0.0.1:5173/#/gravacoes e grave as melodias, as batidas e os pedidos.
+2. Rode a avaliação, que gera `data/fase0-relatorio.md`:
+
+```
+npx tsx tools/phase0/src/evaluate.ts
+```
+
+As metas são 90% das notas, 80% das batidas e 90% dos pedidos.
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `npm run dev` | Sobe o servidor e a tela |
+| `npm test` | Roda os testes |
+| `npm run check` | Verifica tipos, roda os testes e gera a versão final da tela |
+
+O plano está em [PLANO.md](PLANO.md), e a divisão do código em [docs/CONTRATOS.md](docs/CONTRATOS.md).
