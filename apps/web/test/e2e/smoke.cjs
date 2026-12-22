@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -69,19 +69,23 @@ function fakeStudio() {
 }
 
 const getSong = async (page) => (await page.request.get(`${URL}api/song`)).json();
-const stage = (page, step) => page.waitForSelector(`.palco[data-passo="${step}"]`);
+
+/** Toca em Cantar e espera a contagem acabar. */
+async function startSinging(page) {
+  await page.locator("#cantar").click();
+  await page.waitForSelector(".vivo");
+}
 
 /** Canta três notas a partir do tempo 1. */
 async function singThree(page) {
-  await page.getByRole("button", { name: /^Cantar/ }).click();
-  await stage(page, "singing");
+  await startSinging(page);
   await page.evaluate(() => { [220, 261.63, 329.63].forEach((hz, i) => window.sing(hz, 0.2 + i * 0.6, 0.55)); });
 }
 
 async function studioTest(page) {
   await page.goto(URL);
   await page.waitForSelector(".comeco");
-  check("abre no estado vazio", (await page.locator(".comeco button").count()) === 4);
+  check("abre no estado vazio", (await page.locator(".comeco button").count()) === 3);
 
   for (const [i, text] of ["Monta uma bateria", "Cria um baixo", "Quero um teclado base"].entries()) {
     await page.fill("#pedido", text);
@@ -102,11 +106,11 @@ async function studioTest(page) {
   await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Silenciar"][aria-pressed="true"]').length === 2);
   check("desfazer volta um passo", true);
 
-  await page.locator(".bpm input").fill("");
+  await page.locator(".topo .campo input").fill("");
   await page.keyboard.press("Tab");
   await page.waitForTimeout(300);
   const { song } = await getSong(page);
-  check("BPM vazio mantém o andamento", song.bpm === 110 && (await page.locator(".bpm input").inputValue()) === "110", `${song.bpm}`);
+  check("BPM vazio mantém o andamento", song.bpm === 110 && (await page.locator(".topo .campo input").inputValue()) === "110", `${song.bpm}`);
 
   await page.locator(".faixa").nth(1).locator(".nota").first().click();
   await page.keyboard.press("ArrowUp");
@@ -133,9 +137,10 @@ async function timbreTest(page) {
   await page.getByRole("button", { name: "Pausar" }).click();
   await page.waitForTimeout(3500);
 
+  await page.getByRole("button", { name: /^Timbre de/ }).click();
   const [file] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("/timbres/harpsichord.bin")),
-    page.getByLabel(/^Timbre de/).selectOption({ label: "cravo" }),
+    page.locator(".timbre", { hasText: "Cravo" }).click(),
   ]);
   check("o arquivo do timbre vem do próprio app", file.ok());
   let loud = -Infinity;
@@ -155,12 +160,12 @@ async function singingTest(page) {
   await page.waitForSelector(".comeco");
   await page.fill("#pedido", "Quero um teclado base tocando assim");
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".esperando");
+  await page.waitForSelector(".ultima:has-text('Agora cante')");
   await singThree(page);
   await page.waitForTimeout(1050);
   const reading = await page.locator(".leitura").innerText();
   check("nota e Hz ao vivo", /Dó/.test(reading) && /26[12],\d Hz/.test(reading), reading.replace(/\s+/g, " "));
-  check("o texto fica travado enquanto canta", await page.locator("#pedido").evaluate((e) => e.readOnly));
+  check("a tela inteira fica laranja enquanto canta", (await page.locator(".app").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(255, 87, 34)");
   await page.waitForTimeout(1300);
   await page.getByRole("button", { name: /^Pronto/ }).click();
   await page.waitForSelector(".faixa");
@@ -172,29 +177,29 @@ async function correctingTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
   await page.waitForSelector(".comeco");
-  await page.getByRole("button", { name: /^Cantar/ }).click();
-  await stage(page, "singing");
+  await startSinging(page);
   await page.getByRole("button", { name: "Cancelar" }).click();
-  await stage(page, "idle");
+  await page.waitForSelector(".comeco");
   check("cancelar não deixa nada para trás", (await page.locator(".conferir").count()) === 0);
 
   await singThree(page);
   await page.waitForTimeout(2300);
   await page.getByRole("button", { name: /^Pronto/ }).click();
-  await page.locator(".palco-notas .nota").nth(1).click();
+  await page.locator(".conferir .bloco").nth(1).click();
   await page.getByRole("button", { name: "Subir meio tom" }).click();
-  await page.locator(".palco-notas .nota").nth(2).click();
+  await page.locator(".conferir .bloco").nth(2).click();
   await page.keyboard.press("Delete");
-  await page.getByRole("button", { name: "Teclado base" }).click();
+  await page.getByRole("button", { name: "Colocar como teclado" }).click();
   await page.waitForSelector(".faixa");
-  const { notes } = (await getSong(page)).song.parts[0];
-  const text = notes.map((n) => `${n.pitch} ${Math.round(n.sungHz)}`).join(", ");
+  const { notes, repeatBars } = (await getSong(page)).song.parts[0];
+  const text = notes.slice(0, 2).map((n) => `${n.pitch} ${Math.round(n.sungHz)}`).join(", ");
   check("a correção vai junto, com o Hz cantado", text === "A3 220, C#4 262", text);
+  check("a frase de um compasso se repete no loop", repeatBars === 1 && notes.length === 8, `${notes.length} notas`);
 }
 
 async function recordOne(page) {
   await page.getByRole("button", { name: "Gravar", exact: true }).click();
-  await page.waitForSelector('.amostra[data-passo="recording"]');
+  await page.waitForSelector('.gravar-atual[data-passo="recording"]');
   await page.evaluate(() => window.sing(150, 0.1, 0.4));
   await page.waitForTimeout(900);
   await page.getByRole("button", { name: "Pronto" }).click();
@@ -203,18 +208,18 @@ async function recordOne(page) {
 
 async function recordingTest(page) {
   await page.goto(`${URL}#/gravacoes`);
-  await page.waitForSelector('.amostra[data-passo="ready"]');
+  await page.waitForSelector('.gravar-atual[data-passo="ready"]');
   await recordOne(page);
-  await page.waitForSelector(".roteiro [data-gravada]");
+  await page.waitForSelector(".gravar-grupo [data-pronta]");
   const { recorded } = await (await page.request.get(`${URL}api/samples`)).json();
   check("gravação de teste salva", recorded.length === 1, recorded.join());
 
-  await page.locator(".roteiro [data-gravada]").click();
+  await page.locator(".gravar-grupo [data-pronta]").click();
   await recordOne(page);
-  await page.waitForSelector(".confirmar[open]");
+  await page.waitForSelector(".pergunta[open]");
   check("trocar uma gravação pronta pede confirmação", true);
   await page.getByRole("button", { name: "Trocar pela nova" }).click();
-  await page.waitForSelector('.amostra[data-passo="ready"]');
+  await page.waitForSelector('.gravar-atual[data-passo="ready"]');
 }
 
 async function main() {
@@ -234,7 +239,11 @@ async function main() {
     page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    for (const test of [studioTest, timbreTest, singingTest, correctingTest, recordingTest]) await test(page);
+    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, correcao: correctingTest, gravacoes: recordingTest };
+    const only = process.argv[2];
+    if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
+    if (only) await page.goto(URL);
+    for (const [name, test] of Object.entries(tests)) if (!only || name === only) await test(page);
     check("sem erros no console", problems.length === 0, problems.join(" | "));
   } finally {
     await browser?.close();

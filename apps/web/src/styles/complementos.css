@@ -43,6 +43,9 @@ body { margin: 0; }
 /* Em telas de computador mais estreitas, "cantou" bateria na nota do lado. */
 @container sd (max-width: 1279.98px) { .cantou .palavra { display: none; } }
 
+/* Um nome comprido encolhe antes do timbre. */
+@container sd (max-width: 759.98px) { .sd .faixa-timbre { flex: none; max-width: 45%; } }
+
 /* ---------- Painéis ---------- */
 .sd .seg.inteiro { display: flex; }
 .linha-campo + .chave { min-height: 52px; }
