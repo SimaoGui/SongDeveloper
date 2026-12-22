@@ -1,0 +1,106 @@
+/** Ferramentas de sinal usadas pelos detectores. */
+
+export const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+export const toDb = (rms: number): number => 20 * Math.log10(rms + 1e-9);
+
+/** Valor na posição q (0 a 1) da lista ordenada. Devolve 0 para lista vazia. */
+export function quantile(values: ArrayLike<number>, q: number): number {
+  if (values.length === 0) return 0;
+  const sorted = Float64Array.from(values).sort();
+  return sorted[Math.round(clamp(q, 0, 1) * (sorted.length - 1))] ?? 0;
+}
+export const median = (values: ArrayLike<number>): number => quantile(values, 0.5);
+
+/** Uma amostra inválida contamina todas as somas seguintes; aqui ela vira silêncio. */
+export function finiteSamples(samples: Float32Array): Float32Array {
+  return samples.every(Number.isFinite) ? samples : samples.map((v) => (Number.isFinite(v) ? v : 0));
+}
+
+/** Filtro de segunda ordem (Butterworth). */
+export function biquad(input: Float32Array, sampleRate: number, type: "low" | "high", cutoffHz: number): Float32Array {
+  const w = (2 * Math.PI * Math.min(cutoffHz, sampleRate * 0.45)) / sampleRate;
+  const cos = Math.cos(w);
+  const alpha = Math.sin(w) / Math.SQRT2;
+  const a0 = 1 + alpha;
+  const edge = (type === "low" ? 1 - cos : 1 + cos) / (2 * a0);
+  const b1 = (type === "low" ? 2 : -2) * edge;
+  const a1 = (-2 * cos) / a0;
+  const a2 = (1 - alpha) / a0;
+  const output = new Float32Array(input.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i]!;
+    const y = edge * x + b1 * x1 + edge * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x;
+    y2 = y1; y1 = y;
+    output[i] = y;
+  }
+  return output;
+}
+
+/** RMS em janelas centradas em k * hop (em amostras; hop pode ser fracionário). */
+export function rmsEnvelope(samples: Float32Array, hop: number, windowSize: number, count: number): Float64Array {
+  const sums = new Float64Array(samples.length + 1);
+  for (let i = 0; i < samples.length; i++) sums[i + 1] = sums[i]! + samples[i]! * samples[i]!;
+  const envelope = new Float64Array(count);
+  for (let k = 0; k < count; k++) {
+    const center = Math.round(k * hop);
+    const from = clamp(center - (windowSize >> 1), 0, samples.length);
+    const to = clamp(center + (windowSize >> 1), 0, samples.length);
+    envelope[k] = Math.sqrt(Math.max(0, sums[to]! - sums[from]!) / windowSize);
+  }
+  return envelope;
+}
+
+/** FFT radix-2 de tamanho fixo, com janela de Hann, que devolve o espectro de potência. */
+export class PowerSpectrum {
+  readonly size: number;
+  readonly power: Float64Array;
+  private readonly re: Float64Array;
+  private readonly im: Float64Array;
+  private readonly window: Float64Array;
+  private readonly cos: Float64Array;
+  private readonly sin: Float64Array;
+  private readonly reversed: Uint32Array;
+
+  constructor(size: number) {
+    this.size = size;
+    this.power = new Float64Array(size / 2 + 1);
+    this.re = new Float64Array(size);
+    this.im = new Float64Array(size);
+    this.window = Float64Array.from({ length: size }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / size));
+    this.cos = Float64Array.from({ length: size / 2 }, (_, i) => Math.cos((2 * Math.PI * i) / size));
+    this.sin = Float64Array.from({ length: size / 2 }, (_, i) => -Math.sin((2 * Math.PI * i) / size));
+    this.reversed = new Uint32Array(size);
+    const bits = Math.log2(size);
+    for (let i = 0; i < size; i++) {
+      let r = 0;
+      for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+      this.reversed[i] = r;
+    }
+  }
+
+  /** Quadro que começa em start; o que cai fora da gravação conta como silêncio. */
+  compute(samples: Float32Array, start: number): Float64Array {
+    const { size, re, im, cos, sin, power } = this;
+    for (let i = 0; i < size; i++) {
+      re[this.reversed[i]!] = (samples[start + i] ?? 0) * this.window[i]!;
+    }
+    im.fill(0);
+    for (let half = 1; half < size; half *= 2) {
+      const stride = size / (half * 2);
+      for (let base = 0; base < size; base += half * 2) {
+        for (let k = 0; k < half; k++) {
+          const a = base + k, b = a + half;
+          const c = cos[k * stride]!, s = sin[k * stride]!;
+          const tr = re[b]! * c - im[b]! * s;
+          const ti = re[b]! * s + im[b]! * c;
+          re[b] = re[a]! - tr; im[b] = im[a]! - ti;
+          re[a] = re[a]! + tr; im[a] = im[a]! + ti;
+        }
+      }
+    }
+    for (let i = 0; i <= size / 2; i++) power[i] = (re[i]! * re[i]! + im[i]! * im[i]!) / (size * size);
+    return power;
+  }
+}
