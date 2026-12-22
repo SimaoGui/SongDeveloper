@@ -28,7 +28,7 @@ function Entry({ entry }: { entry: LogEntry }) {
       <p className="resposta">{entry.failed && <span className="oculto">Erro: </span>}{entry.say}</p>
       {details.length > 0 && <ul>{details.map((a, i) => <li key={i}>{a.ok ? "" : "Não deu: "}{a.message}</li>)}</ul>}
       {entry.question && <p className="pergunta">{entry.question}</p>}
-      {entry.latencyMs !== null && <p className="tempo">{seconds(entry.latencyMs)}{entry.brain === "helium" ? " com o Helium" : ""}</p>}
+      {entry.latencyMs !== null && entry.brain === "helium" && <p className="tempo">{seconds(entry.latencyMs)} com o Helium</p>}
     </li>
   );
 }

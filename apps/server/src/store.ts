@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { emptySong, SongSchema, startHistory, type Song, type SongHistory, type SongView } from "@songdev/core";
 import { describeError, type Log } from "./errors.ts";
 
@@ -94,6 +94,8 @@ async function load(file: string, log: Log): Promise<Song> {
 export async function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
+    // A pasta pode ter sido apagada com o servidor aberto.
+    await mkdir(dirname(file), { recursive: true });
     const handle = await open(temporary, "w");
     try {
       await handle.writeFile(data);

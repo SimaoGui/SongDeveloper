@@ -304,16 +304,15 @@ describe("a pessoa desiste do pedido", () => {
 });
 
 describe("disco com problema", () => {
-  it("avisa em português quando a mudança ficou só na memória", async () => {
+  it("marca a resposta quando a mudança ficou só na memória", async () => {
     const dir = await temporaryDir();
     const store = await SongStore.open({ dir, log: () => {} });
     const fixDisk = await breakDisk(dir);
     const brain = fakeBrain({ calls: [bass()] }, { calls: [call("transport", { action: "play" })] });
     const r = await runTurn({ brain, store }, { text: "x", context });
-    expect(r).toMatchObject({ unsaved: true, song: { parts: [{ id: "baixo" }] }, say: expect.stringMatching(/^Adicionei baixo .*\. Atenção: não consegui salvar no disco\./) });
-    // Tocar não muda nada: a tela continua sabendo, mas a frase não se repete.
+    expect(r).toMatchObject({ unsaved: true, song: { parts: [{ id: "baixo" }] }, say: expect.stringMatching(/^Adicionei baixo/) });
     expect(await runTurn({ brain, store }, { text: "toca", context })).toMatchObject({ unsaved: true, say: "Tocando." });
-    expect(await runCommand({ brain, store }, call("set_song", { bpm: 90 }))).toMatchObject({ unsaved: true, say: expect.stringContaining("não consegui salvar no disco") });
+    expect(await runCommand({ brain, store }, call("set_song", { bpm: 90 }))).toMatchObject({ unsaved: true });
     await fixDisk();
     const saved = await runCommand({ brain, store }, call("set_song", { bpm: 91 }));
     expect(saved).not.toHaveProperty("unsaved");

@@ -14,7 +14,6 @@ export interface TurnDeps { brain: Brain; store: SongStore; log?: Log }
 
 const FALLBACK_QUESTION = "Não entendi. O que você quer mudar na música?";
 const UNDONE = "Desfiz a última mudança.";
-const UNSAVED = "Atenção: não consegui salvar no disco. Se o servidor fechar agora, essa mudança se perde.";
 const TRANSPORT_MESSAGES = { play: "Tocando.", pause: "Pausei.", restart: "Voltei para o começo." } as const;
 
 interface Step {
@@ -138,12 +137,12 @@ function explainInvalid(error: string): string {
 }
 
 /** Os passos entram na música como ela está agora, não na cópia que a IA viu. */
-async function apply(store: SongStore, steps: readonly Step[], capture?: Capture): Promise<{ outcome: Outcome; view: SongView; warning: string }> {
+async function apply(store: SongStore, steps: readonly Step[], capture?: Capture): Promise<{ outcome: Outcome; view: SongView }> {
   const { result, view } = await store.update((history) => {
     const outcome = perform(history, steps, capture, store.reservedIds);
-    return { history: outcome.history, result: { outcome, changed: outcome.history !== history } };
+    return { history: outcome.history, result: outcome };
   });
-  return { outcome: result.outcome, view, warning: result.changed && view.unsaved ? ` ${UNSAVED}` : "" };
+  return { outcome: result, view };
 }
 
 /** Um pedido da pessoa, do começo ao fim. `signal` avisa que ela desistiu: a música não muda mais. */
@@ -184,7 +183,7 @@ export async function runTurn({ brain, store, log = console.error }: TurnDeps, r
       }
     }
 
-    const { outcome, view, warning } = await apply(store, steps, capture);
+    const { outcome, view } = await apply(store, steps, capture);
     const question = outcome.question ?? (steps.length === 0 && !answer ? FALLBACK_QUESTION : undefined);
     return {
       ...view,
@@ -192,7 +191,7 @@ export async function runTurn({ brain, store, log = console.error }: TurnDeps, r
       transport: outcome.transport,
       question,
       needsCapture: outcome.needsCapture,
-      say: summarize(outcome, question, answer) + warning,
+      say: summarize(outcome, question, answer),
       brain: brain.kind,
       latencyMs: Math.round(performance.now() - started),
       usage,
@@ -228,7 +227,7 @@ async function retry(brain: Brain, input: BrainInput, log: Log): Promise<BrainDe
 export async function runCommand({ brain, store }: TurnDeps, request: ToolCall): Promise<TurnResponse> {
   const started = performance.now();
   const steps = prepare([{ tool: request.tool, args: request.args }], store.song);
-  const { outcome, view, warning } = await apply(store, steps);
+  const { outcome, view } = await apply(store, steps);
   const newId = steps[0]!.newId;
   if (newId !== undefined) store.reservedIds.delete(newId);
   const action = outcome.results[0]!.action;
@@ -239,7 +238,7 @@ export async function runCommand({ brain, store }: TurnDeps, request: ToolCall):
     transport: outcome.transport,
     question: outcome.question,
     needsCapture: outcome.needsCapture,
-    say: action.message + warning,
+    say: action.message,
     brain: brain.kind,
     latencyMs: Math.round(performance.now() - started),
   };
