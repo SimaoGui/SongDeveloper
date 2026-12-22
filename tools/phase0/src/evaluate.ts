@@ -85,7 +85,7 @@ export async function evaluate(options: EvaluateOptions, log: (line: string) => 
   const wants = (kind: Kind): boolean => options.only === null || options.only === kind;
   return {
     date: new Date(), source: shortPath(ROOT, options.samples), synthetic: options.synthetic,
-    ...(wants("melodia") ? { melodies: evaluateMelodies(options.samples) } : {}),
+    ...(wants("melodia") ? { melodies: await evaluateMelodies(options.samples) } : {}),
     ...(wants("batida") ? { beats: evaluateBeats(options.samples) } : {}),
     ...(wants("pedido") ? { requests: await evaluateRequests(options, log) } : {}),
   };

@@ -23,6 +23,10 @@ GEMINI_API_KEY=sua-chave
 
 Se o `.env` não existir, copie o `.env.example`. A chave fica só no seu computador; não a coloque em outro arquivo nem no Git.
 
+## Ruído
+
+O microfone passa por um supressor de ruído que roda no próprio navegador, para ventilador, teclado e chuva não virarem nota. Ele é o [RNNoise](https://github.com/xiph/rnnoise), da Xiph.Org, sob licença BSD; o texto completo está em [RNNOISE.txt](apps/web/public/licencas/RNNOISE.txt). Dá para desligar em Ajustes.
+
 ## Timbres
 
 Cada instrumento tem de quatro a oito timbres, como piano de bar, violão de aço ou bateria 808. Peça falando ou escrevendo (“deixa o baixo mais ácido”, “outro timbre no teclado”), ou escolha na faixa. As gravações vêm junto com o programa e não precisam de internet.

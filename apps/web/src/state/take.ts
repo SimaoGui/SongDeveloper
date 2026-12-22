@@ -18,9 +18,9 @@ const NOT_HEARD = "Não consegui transformar esse canto em notas. Cante de novo 
 export async function measure(recording: Recording, mode: SingMode, placing: Placing): Promise<SungTake | null> {
   try {
     const { song } = useStudio.getState();
-    const { drumProfile, strength, help } = useSettings.getState();
+    const { drumProfile, strength, help, denoise } = useSettings.getState();
     const known = hasKey(song) ? song.key : null;
-    const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined);
+    const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined, denoise);
     const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing, sungNotes(song)), fromFirst: false };
     return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", after: useStudio.getState().log.at(-1)?.id ?? 0, ...fitToLoop(heard, fit) };
   } catch (error) {

@@ -1,6 +1,7 @@
 import type { Key } from "@songdev/core";
 import type { DrumProfile, Recording } from "@songdev/listen";
-import { listen, type Heard, type Placing, type SingMode } from "./analyse.ts";
+import type { Heard, Placing, SingMode } from "./analyse.ts";
+import { hear } from "./hear.ts";
 import type { ListenJob, ListenReply } from "./listen.worker.ts";
 
 /** Um minuto de canto em um computador lento leva uns 12 s. Passou disto, algo travou. */
@@ -21,7 +22,7 @@ export class Listener {
   #broken = false;
   #count = 0;
   readonly #waiting = new Map<number, Waiting>();
-  constructor(readonly createWorker: () => WorkerLike, readonly direct: typeof listen = listen) {}
+  constructor(readonly createWorker: () => WorkerLike, readonly direct: (...job: Parameters<typeof hear>) => Heard | Promise<Heard> = hear) {}
 
   /** Abre o Worker antes da hora, para o código já estar carregado quando a pessoa terminar de cantar. */
   warm(): void {
@@ -38,12 +39,12 @@ export class Listener {
     } catch { this.#broken = true; }
   }
 
-  async hear(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile): Promise<Heard> {
+  async hear(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile, denoise = false): Promise<Heard> {
     this.warm();
-    try { return await this.#ask({ mode, placing, key, profile }, recording); }
+    try { return await this.#ask({ mode, placing, key, profile, denoise }, recording); }
     catch (error) {
       if (!(error instanceof WorkerLost)) throw error;
-      return this.direct(recording, mode, placing, key, profile);
+      return this.direct(recording, mode, placing, key, profile, denoise);
     }
   }
 

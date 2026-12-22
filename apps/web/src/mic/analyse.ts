@@ -1,5 +1,5 @@
 import { guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type Note, type VoiceLine } from "@songdev/core";
-import { detectHits, hitsToLoop, notesFromPitch, notesToLoop, readingToLoop, trackPitch, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type PitchFrame, type Reading, type Recording } from "@songdev/listen";
+import { detectHits, hitsToLoop, notesFromPitch, notesToLoop, onlySung, readingToLoop, removeNoise, trackPitch, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type PitchFrame, type Reading, type Recording, type Rnnoise } from "@songdev/listen";
 
 export type SingMode = "melodia" | "batida";
 /** Quanto o app mexe no que foi cantado: só arredonda, leva para o tom ou procura a melodia que a pessoa quis cantar. */
@@ -14,6 +14,8 @@ export interface Heard {
   readings: Reading[];
   /** O caminho da voz em cada nota: segundos desde o começo dela e altura em semitons. */
   curves: [seconds: number, midi: number][][];
+  /** A gravação sem o ruído, para a pessoa ouvir. Não existe se o supressor estava desligado. */
+  clean?: Recording;
 }
 
 /** Onde a gravação cai na música. */
@@ -61,12 +63,18 @@ const GRID = 0.25;
 const DOUBT = 0.6;
 const MAX_OPTIONS = 3;
 
-/** Pesado: roda no Worker, para a música não falhar. Veja listener.ts. */
-export function listen(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile): Heard {
+/** Pesado: roda no Worker, para a música não falhar. Veja listener.ts. Com `rnnoise`, o ruído sai antes de medir as notas. */
+export function listen(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile, rnnoise: Rnnoise | null = null): Heard {
   if (mode === "batida") return { mode, notes: [], hits: detectHits(recording, profile), readings: [], curves: [] };
-  const frames = trackPitch(recording);
-  const notes = notesFromPitch(recording, frames);
-  return { mode, notes, hits: [], readings: understandMelody(notes, { ...placing, ...(key ? { key } : {}) }), curves: notes.map((note) => curveOf(frames, note)) };
+  const clean = rnnoise && removeNoise(rnnoise, recording);
+  const sound = clean ? clean.recording : recording;
+  const frames = trackPitch(sound);
+  const found = notesFromPitch(sound, frames);
+  const notes = clean ? onlySung(found, clean.voice) : found;
+  return {
+    mode, notes, hits: [], readings: understandMelody(notes, { ...placing, ...(key ? { key } : {}) }), curves: notes.map((note) => curveOf(frames, note)),
+    ...(clean ? { clean: clean.recording } : {}),
+  };
 }
 
 /** Um ponto a cada 30 ms basta para o desenho. */

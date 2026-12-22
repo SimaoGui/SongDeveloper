@@ -7,7 +7,7 @@ const LOUD = 0.8;
 let playing: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
 
 /** Toca a gravação da pessoa junto com a música, no lugar em que ela foi cantada. */
-export async function playVoice(engine: Engine, { recording, fit }: SungTake): Promise<void> {
+export async function playVoice(engine: Engine, { recording, heard, fit }: SungTake): Promise<void> {
   stopVoice();
   const { ctx } = engine;
   const source = ctx.createBufferSource(), gain = ctx.createGain();
@@ -15,10 +15,11 @@ export async function playVoice(engine: Engine, { recording, fit }: SungTake): P
   await engine.play({ from: 0 });
   const zero = engine.timeOf(0);
   if (playing !== mine || zero === null) return;
-  const buffer = ctx.createBuffer(1, Math.max(1, recording.samples.length), recording.sampleRate);
-  buffer.getChannelData(0).set(recording.samples);
+  const { samples, sampleRate } = heard.clean ?? recording;
+  const buffer = ctx.createBuffer(1, Math.max(1, samples.length), sampleRate);
+  buffer.getChannelData(0).set(samples);
   source.buffer = buffer;
-  gain.gain.value = LOUD / Math.max(0.05, recording.samples.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0));
+  gain.gain.value = LOUD / Math.max(0.05, samples.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0));
   source.connect(gain).connect(ctx.destination);
   const start = beatsToSeconds(fit.startBeat, fit.bpm);
   source.start(zero + Math.max(0, start), Math.max(0, -start));

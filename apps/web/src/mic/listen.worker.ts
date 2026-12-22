@@ -1,13 +1,14 @@
 import type { Key } from "@songdev/core";
 import type { DrumProfile, Recording } from "@songdev/listen";
-import { listen, type Heard, type Placing, type SingMode } from "./analyse.ts";
+import type { Heard, Placing, SingMode } from "./analyse.ts";
+import { hear } from "./hear.ts";
 
-export interface ListenJob { id: number; recording: Recording; mode: SingMode; placing: Placing; key: Key | null; profile: DrumProfile | undefined }
+export interface ListenJob { id: number; recording: Recording; mode: SingMode; placing: Placing; key: Key | null; profile: DrumProfile | undefined; denoise: boolean }
 export type ListenReply = { id: number; heard: Heard } | { id: number; error: string };
 
-self.onmessage = ({ data: { id, recording, mode, placing, key, profile } }: MessageEvent<ListenJob>) => {
-  let reply: ListenReply;
-  try { reply = { id, heard: listen(recording, mode, placing, key, profile) }; }
-  catch (error) { reply = { id, error: String(error) }; }
-  self.postMessage(reply);
+self.onmessage = async ({ data: { id, recording, mode, placing, key, profile, denoise } }: MessageEvent<ListenJob>) => {
+  try {
+    const heard = await hear(recording, mode, placing, key, profile, denoise);
+    self.postMessage({ id, heard } satisfies ListenReply, { transfer: heard.clean ? [heard.clean.samples.buffer] : [] });
+  } catch (error) { self.postMessage({ id, error: String(error) } satisfies ListenReply); }
 };

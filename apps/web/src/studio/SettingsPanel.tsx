@@ -6,6 +6,7 @@ import { useStudio } from "../state/studio.ts";
 import { useVoice } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
 import { NumberField } from "../ui/NumberField.tsx";
+import { Switch } from "./Switch.tsx";
 
 const BRAIN = { helium: "Gemini Helium ligado.", offline: "Falta a chave do Gemini. Até lá, só pedidos simples por escrito funcionam." };
 
@@ -21,6 +22,7 @@ export function SettingsPanel() {
           <button type="button" aria-pressed={theme === "escuro"} onClick={() => useSettings.setState({ theme: "escuro" })}>Escuro</button>
         </div>
       </section>
+      <Noise />
       <Latency />
       <section><h3>Inteligência</h3><p>{health ? BRAIN[health.brain] : "O servidor do SongDeveloper não está respondendo."}</p></section>
       <section>
@@ -34,8 +36,21 @@ export function SettingsPanel() {
           Instrumentos gravados: <a href={`${import.meta.env.BASE_URL}timbres/CREDITOS.txt`} target="_blank" rel="noreferrer">FluidR3 GM</a>, de Frank Wen, em MP3 por Benjamin Gleitzman.
           Licença <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noreferrer">CC BY 3.0</a>, com adaptações.
         </p>
+        <p className="quieto miudo">
+          Supressor de ruído: <a href={`${import.meta.env.BASE_URL}licencas/RNNOISE.txt`} target="_blank" rel="noreferrer">RNNoise</a>, de Jean-Marc Valin e da Xiph.Org, licença BSD.
+        </p>
       </section>
     </>
+  );
+}
+
+function Noise() {
+  const denoise = useSettings((s) => s.denoise);
+  return (
+    <section>
+      <Switch on={denoise} onChange={(on) => useSettings.setState({ denoise: on })}>Tirar o ruído do microfone</Switch>
+      <p className="quieto miudo">Evita que ventilador, teclado e rua virem nota no seu canto. Desligue para tocar um instrumento perto do microfone.</p>
+    </section>
   );
 }
 

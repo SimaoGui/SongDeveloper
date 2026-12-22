@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { decodeWav, detectHits, detectNotes, trainDrumProfile, type DrumProfile, type Recording } from "@songdev/listen";
+import { decodeWav, detectHits, detectNotes, onlySung, openRnnoise, removeNoise, trainDrumProfile, type DrumProfile, type Recording } from "@songdev/listen";
 import { SAMPLES, type Sample } from "./manifest.ts";
 import { scoreHits, scoreNotes, type BeatSample, type HeardHit, type HeardNote, type HitScore, type MelodySample, type NoteScore } from "./score.ts";
 
@@ -34,11 +35,13 @@ function timed<T>(run: () => T): { value: T; ms: number } {
   return { value, ms: performance.now() - startedAt };
 }
 
-export function evaluateMelodies(dir: string): MelodyResult[] {
+/** As melodias passam pelo mesmo supressor de ruído do app. */
+export async function evaluateMelodies(dir: string): Promise<MelodyResult[]> {
+  const rnnoise = await openRnnoise(readFileSync(createRequire(import.meta.url).resolve("simple-rnnoise-wasm/rnnoise.wasm")));
   return samplesOf("melodia").map((sample) => {
     const recording = readRecording(dir, sample.id);
     if (!recording) return { sample, result: null };
-    const { value: heard, ms: detectMs } = timed(() => detectNotes(recording));
+    const { value: heard, ms: detectMs } = timed(() => { const clean = removeNoise(rnnoise, recording); return onlySung(detectNotes(clean.recording), clean.voice); });
     return { sample, result: { heard, score: scoreNotes(sample, heard), detectMs } };
   });
 }

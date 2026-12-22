@@ -1,11 +1,12 @@
 import { isAudible, loopBeats, secondsToBeats, type Song } from "@songdev/core";
-import { LIVE_FRAME_SIZE, livePitch } from "@songdev/listen";
+import { LIVE_FRAME_SIZE, livePitch, type Rnnoise } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
 import { SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
 import { liveBeat } from "../mic/live.ts";
 import { listener } from "../mic/listener.ts";
 import type { Microphone, Take } from "../mic/microphone.ts";
+import { LiveCleaner, loadRnnoise, rawBlock } from "../mic/noise.ts";
 import { rms, speechAudio } from "../mic/speech.ts";
 import { voiceTrace } from "../mic/trace.ts";
 import { currentEngine, openMicrophone, restMicrophone, studioEngine, voiceDelay, wakeAudio, whenMicrophoneIsLost } from "./audio.ts";
@@ -115,7 +116,8 @@ export async function startSinging(): Promise<void> {
     const engine = studioEngine();
     listener.warm();
     // Um andamento recém-digitado precisa valer antes da contagem, e não no meio dela.
-    const [mic] = await Promise.all([openMicrophone(), commandsDone()]);
+    const { denoise, singMode } = useSettings.getState();
+    const [mic, rnnoise] = await Promise.all([openMicrophone(), denoise && singMode === "melodia" ? loadRnnoise() : null, commandsDone()]);
     if (!isTurn(turn)) { restMicrophone(); return; }
     const wasPlaying = engine.playing;
     engine.guide = !hasDrums(useStudio.getState().song);
@@ -124,28 +126,35 @@ export async function startSinging(): Promise<void> {
     if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS });
     if (!isTurn(turn)) return;
     singing = {
-      mic, wasPlaying, take: mic.record(), startedAt: mic.ctx.currentTime, stopListening: followVoice(mic),
+      mic, wasPlaying, take: mic.record(), startedAt: mic.ctx.currentTime, stopListening: followVoice(mic, rnnoise),
       limit: setTimeout(() => void finishSinging(), MAX_SECONDS * 1000),
     };
     set({ step: wasPlaying ? "singing" : "counting" });
   } catch (error) { if (isTurn(turn)) fail(error); }
 }
 
+/** Com menos chance de voz que isto, o som é ruído e não aparece como nota na tela. */
+const LIVE_VOICE = 0.3;
+
 /** Mede a altura a cada bloco e marca onde ela caiu no loop. */
-function followVoice(mic: Microphone): () => void {
+function followVoice(mic: Microphone, rnnoise: Rnnoise | null): () => void {
   const engine = studioEngine();
   const window = new SlidingWindow(LIVE_FRAME_SIZE);
   const { sampleRate } = mic.ctx;
-  return mic.onBlock((block) => {
-    const position = engine.scheduledPositionAt((block.frame + block.samples.length - LIVE_FRAME_SIZE / 2) / sampleRate - voiceDelay(engine, mic));
+  const cleaner = rnnoise && new LiveCleaner(rnnoise, sampleRate);
+  const stop = mic.onBlock((block) => {
     if (get().step === "counting" && (engine.position()?.beat ?? -1) >= 0) set({ step: "singing" });
-    const frame = window.push(block.samples);
-    if (!frame || !position || position.beat < 0) return;
+    const sound = cleaner ? cleaner.push(block) : rawBlock(block, sampleRate);
+    const frame = sound && window.push(sound.samples);
+    if (!frame) return;
+    const position = engine.scheduledPositionAt(sound.endSec - LIVE_FRAME_SIZE / 2 / sound.sampleRate - voiceDelay(engine, mic));
+    if (!position || position.beat < 0) return;
     let heard: { hz: number | null; rms: number };
-    try { heard = livePitch(frame, sampleRate); } catch { heard = { hz: null, rms: rms(block.samples) }; }
-    voiceTrace.push(position.beat, position.pass, heard.hz, heard.rms);
-    liveBeat.hear(position.beat, position.pass, voiceTrace.level, block.samples, sampleRate);
+    try { heard = livePitch(frame, sound.sampleRate); } catch { heard = { hz: null, rms: rms(sound.samples) }; }
+    voiceTrace.push(position.beat, position.pass, sound.voice < LIVE_VOICE ? null : heard.hz, heard.rms);
+    liveBeat.hear(position.beat, position.pass, voiceTrace.level, sound.samples, sound.sampleRate);
   });
+  return () => { stop(); cleaner?.close(); };
 }
 
 /** Desliga o que a gravação ligou. */

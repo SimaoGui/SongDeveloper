@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|ruido|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -63,6 +63,19 @@ function fakeStudio() {
       osc.start(at);
       osc.stop(at + seconds);
     }
+  };
+  /** Ventilador ligado: ruído com mais força no grave, até chamar a função devolvida. */
+  window.fan = (level) => {
+    const { sampleRate } = window.studio;
+    const buffer = new AudioBuffer({ length: sampleRate * 3, sampleRate, numberOfChannels: 1 });
+    const wave = buffer.getChannelData(0);
+    for (let i = 0, low = 0; i < wave.length; i++) { low = 0.98 * low + 0.02 * (Math.random() * 2 - 1); wave[i] = low * 9 * level + (Math.random() * 2 - 1) * 0.2 * level; }
+    const source = window.studio.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    connect.call(source, window.studio.mouth);
+    source.start();
+    window.fanOff = () => source.stop();
   };
   window.loudness = () => {
     const wave = new Float32Array(32768);
@@ -180,6 +193,33 @@ async function singingTest(page) {
   check("o canto vira a parte pedida", pitches === "A3 C4 E4", pitches);
 }
 
+async function noiseTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  // O som só existe depois do primeiro clique, e o ventilador já estava ligado antes do canto.
+  await page.locator("#cantar").click();
+  await page.evaluate(() => window.fan(0.12));
+  await page.waitForSelector(".vivo");
+  await page.waitForTimeout(1200);
+  check("só com ruído, nenhuma nota aparece ao vivo", (await page.locator(".vivo .bloco").count()) === 0);
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.waitForSelector(".nada");
+  check("só com ruído, o app diz que não ouviu notas", true);
+
+  await page.locator("#cantar").click();
+  await page.waitForSelector(".vivo");
+  await page.evaluate(() => { [220, 261.63, 329.63].forEach((hz, i) => window.sing(hz, 0.2 + i * 0.6, 0.55)); });
+  await page.waitForTimeout(2300);
+  await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.waitForSelector(".conferir .bloco");
+  // Com ruído o app pode marcar uma nota certa como dúvida, com "?".
+  const names = (await page.locator(".conferir .bloco").allInnerTexts()).join(" ").replace(/\?/g, "").replace(/\s+/g, " ");
+  check("com ruído no fundo, ficam só as três notas cantadas", names === "Lá Dó Mi", names);
+  await page.evaluate(() => window.fanOff());
+}
+
 async function correctingTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
@@ -252,7 +292,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);

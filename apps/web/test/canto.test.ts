@@ -3,6 +3,8 @@ import type { DetectedNote, Reading, Recording } from "@songdev/listen";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstPass, fitToLoop, listen, pastLoop, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
 import { Cancelled, Listener, type WorkerLike } from "../src/mic/listener.ts";
+import { rnnoiseFromDisk } from "../../../packages/listen/test/rnnoise.ts";
+import { addNoise, phrase, sing } from "../../../packages/listen/test/voice.ts";
 
 const FIT: Fit = { bpm: 120, loopBeats: 16, startBeat: 0, fromStart: false, strength: 1, help: "cantei", version: 0, key: null, fromFirst: false };
 const sung = (midi: number, startSec: number, durationSec = 0.4): DetectedNote => ({ midi, hz: midiToHz(midi), startSec, durationSec, confidence: 1, level: 0.8 });
@@ -105,6 +107,15 @@ describe("ajuda na afinação", () => {
   });
   it("silêncio não vira nota", () => {
     expect(listen({ samples: new Float32Array(48_000), sampleRate: 48_000 }, "melodia", FIT, null)).toEqual({ mode: "melodia", notes: [], hits: [], readings: [], curves: [] });
+  });
+  it("com o supressor, o ruído não vira nota e a pessoa pode ouvir a gravação limpa", async () => {
+    const rnnoise = await rnnoiseFromDisk();
+    const noise = new Float32Array(48_000 * 3);
+    addNoise(noise, 0.03);
+    expect(listen({ samples: noise, sampleRate: 48_000 }, "melodia", FIT, null, undefined, rnnoise).notes).toEqual([]);
+    const { notes, clean } = listen(sing(phrase([57, 60, 64], 0.5, "da"), { snrDb: 10 }), "melodia", FIT, null, undefined, rnnoise);
+    expect(notes.map((n) => Math.round(n.midi))).toEqual([57, 60, 64]);
+    expect(clean!.sampleRate).toBe(48_000);
   });
 });
 

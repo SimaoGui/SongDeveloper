@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { assemble, SlidingWindow } from "../src/mic/blocks.ts";
 import { MicError, toMicError } from "../src/mic/errors.ts";
+import { LiveCleaner, rawBlock } from "../src/mic/noise.ts";
 import { formatHz, noteParts, readPitch } from "../src/mic/pitch-text.ts";
+import { passThrough } from "../../../packages/listen/test/rnnoise.ts";
 
 const ramp = (from: number, length: number) => ({ frame: from, samples: Float32Array.from({ length }, (_, i) => from + i) });
 
@@ -20,6 +22,31 @@ describe("gravação", () => {
     expect(window.push(Float32Array.of(1, 2))).toBeNull();
     expect([...window.push(Float32Array.of(3, 4, 5))!]).toEqual([2, 3, 4, 5]);
     expect([...window.push(Float32Array.of(6, 7, 8, 9, 10))!]).toEqual([7, 8, 9, 10]);
+  });
+});
+
+describe("ruído ao vivo", () => {
+  const block = (frame: number) => ({ frame, samples: Float32Array.from({ length: 1024 }, (_, i) => (frame + i) / 1e5) });
+  it("diz a hora certa do som limpo, mesmo atrasado", () => {
+    const cleaner = new LiveCleaner(passThrough(), 48_000);
+    let checked = 0;
+    for (let frame = 5000; frame < 5000 + 1024 * 12; frame += 1024) {
+      const heard = cleaner.push(block(frame));
+      if (!heard) continue;
+      // Cada amostra vale o próprio número do quadro, então a última diz em que instante o pedaço acaba.
+      expect(heard.samples.at(-1)! * 1e5).toBeCloseTo(heard.endSec * 48_000 - 1, 0);
+      expect(rawBlock(block(frame), 48_000).endSec - heard.endSec).toBeLessThan(0.025);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(10);
+  });
+  it("um pedaço perdido não desloca os seguintes", () => {
+    const cleaner = new LiveCleaner(passThrough(), 48_000);
+    cleaner.push(block(0));
+    cleaner.push(block(1024));
+    const heard = [cleaner.push(block(50_000)), cleaner.push(block(51_024))].findLast((h) => h !== null)!;
+    expect(heard.samples.at(-1)! * 1e5).toBeCloseTo(heard.endSec * 48_000 - 1, 0);
+    expect(heard.endSec).toBeGreaterThan(50_000 / 48_000);
   });
 });
 

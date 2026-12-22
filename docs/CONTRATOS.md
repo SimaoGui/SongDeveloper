@@ -43,6 +43,24 @@
 - `part.voice` é a linha da voz, em batidas e semitons, só para desenhar. É opcional, não se repete com a frase e some quando a parte é transposta.
 - A leitura ao vivo (`mic/live.ts`) é só um retorno na hora. Ao terminar, a gravação inteira é ouvida de novo.
 
+### Ruído do microfone
+
+- `packages/listen/src/noise.ts` usa o [RNNoise](https://github.com/xiph/rnnoise) (licença BSD), compilado para WebAssembly no pacote [simple-rnnoise-wasm](https://github.com/JSmith01/simple-rnnoise-wasm) (MIT). `removeNoise` limpa a gravação inteira, `NoiseFilter` limpa ao vivo, e `onlySung` tira as notas que o ruído ainda inventou. O som limpo sai sempre em 48 kHz e no tempo certo, qualquer que seja a taxa do microfone.
+- Só o canto passa por ele. Na batida com a boca, "ts" e "pá" são ruído e sumiriam. A fala vai para o Gemini como foi gravada: um [estudo com quatro modelos de fala](https://arxiv.org/abs/2512.17562), entre eles um Gemini, mediu mais erros depois de tirar o ruído. A medida do atraso e as gravações de teste também guardam o som original.
+- Se o supressor não abrir, o app segue sem ele. A pessoa pode desligá-lo em Ajustes, por exemplo para tocar um instrumento no microfone.
+- Escolhido por medição entre RNNoise (dois modelos), DeepFilterNet3 e GTCRN: foi o único que manteve todas as notas do canto limpo. O modelo grande do RNNoise 0.2 e o DeepFilterNet3 apagam parte do canto.
+- Medida em 50 cantos e 150 misturas com ruídos do [ESC-50](https://github.com/karolpiczak/ESC-50) e de fala, que não participaram do ajuste. Notas com altura e tempo certos:
+
+| Ruído | Sem o supressor | Com ele |
+|---|---|---|
+| Nenhum | 78,5% | 78,8% |
+| Fraco (20 dB abaixo da voz) | 76,6% | 78,5% |
+| Médio (10 dB abaixo) | 70,4% | 74,0% |
+| Forte (5 dB abaixo) | 60,2% | 67,5% |
+| Só ruído, sem canto | 90 de 150 gravações viram notas | 28 de 150 |
+
+- O que ele não resolve: outra pessoa falando ou uma sirene, que têm altura como o canto.
+
 ### De onde vêm os números
 
 - `melody/weights.ts`: rede pequena (30 mil pesos) treinada só com as melodias do [POP909](https://github.com/music-x-lab/POP909-Dataset), do Music X Lab, licença MIT.
@@ -61,4 +79,4 @@
 - Preto é a música, laranja é a voz. Nenhuma outra cor.
 - `state/view.ts` diz o que ocupa o palco: sempre uma coisa só. `state/panel.ts` cuida do painel ao lado, um por vez.
 - Um botão que pode ficar indisponível usa `ui/Button.tsx`, para o foco não se perder.
-- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `timbres`, `canto`, `correcao` ou `gravacoes`) roda só aquela parte.
+- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `timbres`, `canto`, `ruido`, `correcao` ou `gravacoes`) roda só aquela parte.
