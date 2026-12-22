@@ -136,7 +136,7 @@ const REQUESTS: [phrase: string, options: RequestOptions, ...accept: Accept[]][]
   [
     "Faz um dedilhado com essas notas.", EMPTY_SUNG,
     add("pluck", "captured"),
-    ...["electric_piano", "piano"].flatMap((instrument) => ARPEGGIOS.map((pattern) => add(instrument, "captured", { pattern }))),
+    ...["pluck", "electric_piano", "piano"].flatMap((instrument) => ARPEGGIOS.map((pattern) => add(instrument, "captured", { pattern }))),
   ],
   // Os dois compassos da captura são iguais: repetir um ou dois dá no mesmo.
   ["A bateria vai ser assim, ó, repetindo até o fim.", EMPTY_BEAT, add("drum_kit", "captured", { repeat_bars: 2 }), add("drum_kit", "captured", { repeat_bars: 1 })],
@@ -165,7 +165,7 @@ const REQUESTS: [phrase: string, options: RequestOptions, ...accept: Accept[]][]
     [{ tool: "set_instrument", args: { part_id: "teclado-base", instrument: "piano" } }, edit("teclado-base", "transpose", { semitones: 12 })],
   ],
   ["Transforma o teclado num arpejo subindo.", SONG, edit("teclado-base", "arpeggiate", { pattern: "arpeggio_up" })],
-  ["O teclado saiu meio torto, ajusta no tempo.", SONG, edit("teclado-base", "quantize")],
+  ["O teclado saiu meio torto, ajusta no tempo.", SONG, edit("teclado-base", "quantize"), edit("teclado-base", "quantize", { strength: 1, "strength~": [0.5, 1] })],
   ["Deixa as notas do baixo mais curtinhas.", SONG, edit("baixo", "stretch", { factor: 0.5, "factor~": [0.1, 0.9] })],
   ["O baixo só ficou bom nos dois primeiros compassos, repete eles no loop inteiro.", SONG, edit("baixo", "repeat", { repeat_bars: 2 })],
   ["Apaga a primeira nota do baixo.", SONG, edit("baixo", "delete_note", { note_index: 0 })],

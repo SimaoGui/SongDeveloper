@@ -5,7 +5,7 @@ import type { Brain } from "@songdev/server";
 import { REAL_SAMPLES, ROOT, SYNTHETIC_MARKER, SYNTHETIC_SAMPLES, isMain, loadEnv, runCli } from "./env.ts";
 import { evaluateBeats, evaluateMelodies, readSample, samplesOf } from "./recordings.ts";
 import { goals, renderReport, verdictText, type ReportInput } from "./report.ts";
-import { ESTIMATE, estimateUsd, runRequests } from "./requests.ts";
+import { estimate, runRequests } from "./requests.ts";
 
 const USAGE = `Uso: npx tsx tools/phase0/src/evaluate.ts [opções]
   --only melodia|batida|pedido  roda só uma das provas
@@ -50,11 +50,10 @@ const shortPath = (from: string, to: string): string => {
 
 /** Só carrega o servidor quando há pedidos a avaliar: melodias e batidas não dependem dele. */
 async function loadBrain(offline: boolean): Promise<Brain> {
-  const server = (await import("@songdev/server")) as { createBrain?: (env: NodeJS.ProcessEnv) => Brain | Promise<Brain> };
-  if (!server.createBrain) throw new Error("@songdev/server ainda não exporta createBrain");
+  const { createBrain } = await import("@songdev/server");
   const env = { ...process.env };
   if (offline) delete env.GEMINI_API_KEY;
-  const brain = await server.createBrain(env);
+  const brain = createBrain(env);
   const wanted = offline ? "offline" : "helium";
   if (brain.kind !== wanted) throw new Error(`esperava avaliar "${wanted}", mas o servidor devolveu "${brain.kind}"`);
   return brain;
@@ -67,13 +66,14 @@ async function evaluateRequests(options: EvaluateOptions, log: (line: string) =>
   if (options.offline && !options.text) return { skipped: "O modo sem chave não entende áudio. Use --sem-chave junto com --text." };
   const samples = samplesOf("pedido");
   const readAudio = options.text ? undefined : (id: string) => readSample(options.samples, id);
-  const ready = readAudio ? samples.filter((s) => readAudio(s.id)).length : samples.length;
-  if (ready === 0) log("Nenhum pedido gravado. Para avaliar sem gravações, use --text.");
+  const ready = readAudio ? samples.filter((s) => readAudio(s.id)) : samples;
+  if (ready.length === 0) log("Nenhum pedido gravado. Para avaliar sem gravações, use --text.");
   else if (!options.offline) {
-    const usd = estimateUsd(ready).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const { usd, inputTokens, outputTokens } = estimate(await import("@songdev/server"), ready);
     log(
-      `Vou fazer ${ready} ${ready === 1 ? "chamada" : "chamadas"} ao Helium, com ${options.pauseMs / 1000} s entre elas. Custo estimado: US$ ${usd} no plano pago, com ` +
-      `${ESTIMATE.inputTokens.toLocaleString("pt-BR")} tokens de entrada e ${ESTIMATE.outputTokens} de saída por pedido. Na camada gratuita não há cobrança.`,
+      `Vou fazer ${ready.length} ${ready.length === 1 ? "chamada" : "chamadas"} ao Helium, com ${options.pauseMs / 1000} s entre elas. ` +
+      `Custo estimado: US$ ${usd.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} no plano pago, com cerca de ` +
+      `${inputTokens.toLocaleString("pt-BR")} tokens de entrada e ${outputTokens} de saída por pedido. Na camada gratuita não há cobrança.`,
     );
   }
   const brain = await loadBrain(options.offline);

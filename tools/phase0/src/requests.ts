@@ -1,3 +1,4 @@
+import { toolDeclarations } from "@songdev/core";
 import type { Brain, BrainDecision } from "@songdev/server";
 import { SONGS, captureFor, contextFor } from "./fixtures.ts";
 import { scoreRequest, type RequestSample, type RequestScore } from "./score.ts";
@@ -24,10 +25,29 @@ const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(don
 const isRateLimit = (error: unknown): boolean =>
   (error as { status?: unknown } | null)?.status === 429 || /\b429\b|RESOURCE_EXHAUSTED/.test(String(error));
 
-/** Estimativa do plano: 4.000 tokens de entrada e 500 de saída por pedido. */
-export const ESTIMATE = { inputTokens: 4000, outputTokens: 500, usdPerInput: 1.5e-6, usdPerOutput: 7.5e-6 } as const;
-export const estimateUsd = (calls: number): number =>
-  calls * (ESTIMATE.inputTokens * ESTIMATE.usdPerInput + ESTIMATE.outputTokens * ESTIMATE.usdPerOutput);
+const PRICE = { usdPerInput: 1.5e-6, usdPerOutput: 7.5e-6 } as const;
+/** O Helium só conta os tokens depois da chamada. Aqui é uma aproximação, um pouco para cima, para inglês misturado com JSON. */
+const CHARS_PER_TOKEN = 3.5;
+/** Uns 6 segundos de fala, a 32 tokens por segundo. */
+const AUDIO_TOKENS = 200;
+const OUTPUT_TOKENS = 500;
+
+export interface Estimate { inputTokens: number; outputTokens: number; usd: number }
+
+/** Custo antes de chamar, pelo tamanho do que o servidor manda de verdade: prompt, funções, música e fala. */
+export function estimate(server: Pick<typeof import("@songdev/server"), "SYSTEM_PROMPT" | "buildUserMessage">, samples: RequestSample[]): Estimate {
+  const fixed = server.SYSTEM_PROMPT.length + JSON.stringify(toolDeclarations()).length;
+  const tokens = samples.map((sample) => {
+    const message = server.buildUserMessage({ song: SONGS[sample.fixture], capture: captureFor(sample), context: contextFor(sample), text: sample.phrase });
+    return (fixed + message.length) / CHARS_PER_TOKEN + AUDIO_TOKENS;
+  });
+  const total = tokens.reduce((sum, t) => sum + t, 0);
+  return {
+    inputTokens: samples.length > 0 ? Math.round(total / samples.length / 100) * 100 : 0,
+    outputTokens: OUTPUT_TOKENS,
+    usd: total * PRICE.usdPerInput + samples.length * OUTPUT_TOKENS * PRICE.usdPerOutput,
+  };
+}
 
 /**
  * Um pedido de cada vez, só a primeira resposta. O app dá uma segunda chance quando a música recusa a chamada;

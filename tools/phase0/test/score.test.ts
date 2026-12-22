@@ -1,6 +1,6 @@
-import type { DrumId } from "@songdev/core";
+import { beatsToSeconds, pitchToMidi, type DrumId } from "@songdev/core";
 import { describe, expect, it } from "vitest";
-import { CAPTURES, SONGS } from "../src/fixtures.ts";
+import { CAPTURES, SONGS, captureFor } from "../src/fixtures.ts";
 import { samplesOf } from "../src/recordings.ts";
 import { confusionMatrix, judge, matchesArgs, percentile, scoreHits, scoreNotes, scoreRequest, type BeatSample, type HeardHit, type HeardNote, type MelodySample, type RequestSample } from "../src/score.ts";
 
@@ -62,6 +62,37 @@ describe("melodias", () => {
   it("aguenta o silêncio e uma só nota", () => {
     expect(scoreNotes(melody, [])).toMatchObject({ correct: 0, missing: 5, extra: 0, accuracy: 0, fMeasure: 0, transposition: null, offsetSec: null, timingMs: null });
     expect(scoreNotes(melody, [{ midi: 70, startSec: 3 }])).toMatchObject({ correct: 1, missing: 4, accuracy: 0.2 });
+  });
+  const drifting = (m: MelodySample, semitones: number): HeardNote[] =>
+    m.notes.map((n, i) => ({ midi: pitchToMidi(n.pitch)! - 7 + (semitones * i) / (m.notes.length - 1), startSec: beatsToSeconds(n.startBeat, m.bpm) }));
+  it.each([1.2, -1.2, 0.6])("quem desliza %s semitom ao longo da melodia não derruba um detector certo", (semitones) => {
+    for (const m of samplesOf("melodia")) {
+      const s = scoreNotes(m, drifting(m, semitones));
+      expect(s.accuracy, m.id).toBe(1);
+      expect(s.drift, m.id).toBeCloseTo(semitones);
+      expect(s.transposition, m.id).toBeCloseTo(-7 + semitones / 2);
+    }
+  });
+  it("o deslize não perdoa notas erradas, nem na ponta da melodia", () => {
+    for (const m of samplesOf("melodia")) {
+      const last = m.notes.length - 1;
+      const off = (wrong: (i: number) => number, semitones = 0) => scoreNotes(m, drifting(m, semitones).map((n, i) => ({ ...n, midi: n.midi + wrong(i) })));
+      for (const semitones of [0, 1.2]) {
+        expect(off((i) => (i === last ? 1 : 0), semitones), m.id).toMatchObject({ correct: last, wrong: 1 });
+        expect(off((i) => (i === 0 ? -1 : 0), semitones), m.id).toMatchObject({ correct: last, wrong: 1 });
+        const wrong = m.notes.filter((_, i) => i % 4 === 2).length;
+        expect(off((i) => (i % 4 === 2 ? 1 : 0), semitones), m.id).toMatchObject({ correct: m.notes.length - wrong, wrong });
+      }
+      // Um detector que ouve sempre a mesma altura, ou que erra cada vez mais, continua reprovado.
+      expect(scoreNotes(m, drifting(m, 0).map((n) => ({ ...n, midi: 60 }))).accuracy, m.id).toBeLessThan(0.7);
+      expect(scoreNotes(m, drifting(m, 6)).accuracy, m.id).toBeLessThan(0.7);
+    }
+  });
+  it("informa a mediana do erro de duração, sem mudar o acerto", () => {
+    const s = scoreNotes(melody, perfect.map((n, i) => ({ ...n, durationSec: [0.9, 0.8, 1.1, 0.4, 1][i]! })));
+    expect(s.accuracy).toBe(1);
+    expect(s.lengthMs).toBeCloseTo(100);
+    expect(scoreNotes(melody, perfect).lengthMs).toBeNull();
   });
   it("não depende da ordem em que o detector devolve", () => {
     expect(scoreNotes(melody, [...perfect].reverse()).accuracy).toBe(1);
@@ -201,6 +232,61 @@ describe("pedidos", () => {
     const call = { tool: "add_part", args: { name: "piano", instrument: "piano", events_from: "captured" } };
     expect(scoreRequest(captured, [call], three).reason).toContain("a música recusaria");
     expect(scoreRequest(captured, [call], three, CAPTURES.melodia).ok).toBe(true);
+  });
+});
+
+describe("o que a pessoa não pediu", () => {
+  const answer = (id: string, ...calls: [tool: string, args: Record<string, unknown>][]) => {
+    const sample = samplesOf("pedido").find((r) => r.id === id)!;
+    return scoreRequest(sample, calls.map(([tool, args]) => ({ tool, args })), SONGS[sample.fixture], captureFor(sample));
+  };
+  const sung = (args: Record<string, unknown>) => ({ name: "teclado", instrument: "electric_piano", events_from: "captured", ...args });
+  const wrong = (...fields: string[]) => ({ ok: false, reason: `função certa, mas mudou o que não foi pedido: ${fields.join(", ")}` });
+  const right = { ok: true, reason: "certo" };
+
+  it("na mixagem, recusa outro campo que muda o som", () => {
+    expect(answer("pedido-32", ["mix_part", { part_id: "bateria", volume_change_db: -3, muted: true, echo: 1 }])).toEqual(wrong("muted", "echo"));
+    expect(answer("pedido-34", ["mix_part", { part_id: "bateria", muted: true }], ["mix_part", { part_id: "bateria", volume_db: -40, darkness: 1 }])).toEqual(wrong("volume_db", "darkness"));
+    expect(answer("pedido-32", ["mix_part", { part_id: "bateria", volume_change_db: -3, volume_db: -6, muted: false, echo: 0 }])).toEqual(right);
+  });
+  it("em set_song, recusa outro andamento ou outro tom", () => {
+    expect(answer("pedido-04", ["set_song", { loop_bars: 8, bpm: 200, key: { tonic: "C", mode: "major" } }])).toEqual(wrong("bpm", "key"));
+    expect(answer("pedido-04", ["set_song", { loop_bars: 8, bpm: 110, key: { tonic: "A", mode: "minor" } }])).toEqual(right);
+  });
+  it("no que foi cantado, exige as notas como saíram", () => {
+    expect(answer("pedido-11", ["add_part", sung({ pattern: "block_chords" })])).toEqual(wrong("pattern"));
+    expect(answer("pedido-22", ["replace_part_events", { part_id: "baixo", events_from: "captured", pattern: "arpeggio_up" }])).toEqual(wrong("pattern"));
+    expect(answer("pedido-11", ["add_part", sung({ name: "teclado base" })], ["edit_notes", { part_id: "teclado-base", operation: "arpeggiate" }]).ok).toBe(false);
+    expect(answer("pedido-11", ["add_part", sung({ pattern: "as_is", step_beats: 0.25 })])).toEqual(right);
+  });
+  it("aceita repetir a frase inteira ou não repetir, mas não cortar a frase", () => {
+    const repeat = (repeat_bars?: number) => answer("pedido-11", ["add_part", sung({ repeat_bars })]);
+    expect([undefined, 2, 4].map((bars) => repeat(bars).ok)).toEqual([true, true, true]);
+    expect(repeat(1)).toEqual(wrong("repeat_bars"));
+    // Os dois compassos desta batida são iguais: repetir um só soa do mesmo jeito.
+    expect(answer("pedido-21", ["replace_part_events", { part_id: "bateria", events_from: "captured", repeat_bars: 1 }])).toEqual(right);
+  });
+  it("ajustar no tempo precisa ajustar, e na grade certa", () => {
+    const quantize = (args: Record<string, unknown>) => answer("pedido-26", ["edit_notes", { part_id: "teclado-base", operation: "quantize", ...args }]);
+    expect([{}, { strength: 1 }, { strength: 0.8 }, { step_beats: 0.5 }, { step_beats: 1, strength: 0.6 }].map((a) => quantize(a).ok)).toEqual(Array(5).fill(true));
+    expect([{ strength: 0 }, { strength: 0.2 }, { step_beats: 4 }].map((a) => quantize(a).ok)).toEqual([false, false, false]);
+  });
+  it("no arpejo, o passo é livre e pode vir em duas chamadas", () => {
+    expect(answer("pedido-25", ["edit_notes", { part_id: "teclado-base", operation: "arpeggiate", pattern: "arpeggio_up", step_beats: 0.25 }])).toEqual(right);
+    expect(answer("pedido-25", ["edit_notes", { part_id: "teclado-base", operation: "arpeggiate", pattern: "arpeggio_up", step_beats: 4 }])).toEqual(wrong("step_beats"));
+    expect(answer("pedido-16", ["add_part", sung({ step_beats: 0.25, pattern: "arpeggio_down", repeat_bars: 2 })])).toEqual(right);
+    expect(answer("pedido-16", ["add_part", sung({})], ["edit_notes", { part_id: "teclado", operation: "arpeggiate", pattern: "arpeggio_up" }])).toEqual(right);
+    expect(answer("pedido-16", ["add_part", sung({})]).ok).toBe(false);
+    for (const pattern of ["as_is", "arpeggio_up", "arpeggio_updown"]) expect(answer("pedido-12", ["add_part", sung({ instrument: "pluck", pattern })])).toEqual(right);
+    expect(answer("pedido-12", ["add_part", sung({ instrument: "pluck", pattern: "block_chords" })]).ok).toBe(false);
+  });
+  it("a parte nova pode ganhar um ajuste de som, mas não nascer muda nem com outras notas", () => {
+    const then = (tool: string, args: Record<string, unknown>) => answer("pedido-15", ["add_part", sung({ name: "baixo", instrument: "bass_synth" })], [tool, { part_id: "baixo", ...args }]);
+    expect(then("mix_part", { darkness: 0.3, volume_change_db: 2 })).toEqual(right);
+    expect(then("mix_part", { muted: true }).ok).toBe(false);
+    expect(then("mix_part", { volume_db: -40 }).ok).toBe(false);
+    expect(then("edit_notes", { operation: "transpose", semitones: 5 }).ok).toBe(false);
+    expect(then("set_instrument", { instrument: "organ" }).ok).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@ import { DRUMS, midiToPitch, pitchToMidi, type DrumId } from "@songdev/core";
 import type { MelodyResult, BeatResult, BeatsReport } from "./recordings.ts";
 import { callsOf, type ExpectedCall } from "./manifest.ts";
 import type { RequestResult } from "./requests.ts";
-import { FREE_FIELDS, HIT_TOLERANCE_SEC, NOTE_TOLERANCE, TARGETS, confusionMatrix, judge, percentile, type Verdict } from "./score.ts";
+import { DRIFT_LIMIT, FREE_FIELDS, HIT_TOLERANCE_SEC, NOTE_TOLERANCE, TARGETS, confusionMatrix, judge, percentile, type Verdict } from "./score.ts";
 
 /** Monta o relatório em Markdown. Não lê arquivos nem chama nada. */
 export interface ReportInput {
@@ -20,7 +20,7 @@ const WORST = 5;
 const num = (v: number, digits = 0): string => v.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const pct = (v: number): string => `${num(v * 100)}%`;
 const maybe = (v: number | null, format: (v: number) => string): string => (v === null ? "–" : format(v));
-const signed = (v: number, digits: number): string => `${v > 0 ? "+" : ""}${num(v, digits)}`;
+const signed = (v: number, digits: number): string => (Math.abs(v) < 0.5 / 10 ** digits ? num(0, digits) : `${v > 0 ? "+" : ""}${num(v, digits)}`);
 const cell = (text: string): string => text.replace(/\s+/g, " ").replaceAll("|", "\\|");
 const table = (header: string[], rows: string[][]): string[] =>
   [`| ${header.join(" | ")} |`, `|${header.map(() => " --- |").join("")}`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)];
@@ -41,13 +41,23 @@ function goal(label: string, target: number, scores: { correct: number; expected
   return { label, target, correct, total, pending, verdict: judge(correct, total, pending, target), note, caveat };
 }
 
+/**
+ * Oitavas entre o roteiro e a voz quando todas as melodias dão a mesma, ou 0. Descontar a transposição esconde
+ * um detector que erra sempre a oitava, e os números não separam isso de alguém que canta nessa região.
+ */
+function sharedOctave(melodies: MelodyResult[]): number {
+  const octaves = recorded(melodies).flatMap(({ result: { score } }) => (score.transposition === null ? [] : [Math.round(score.transposition / 12)]));
+  return octaves.length > 1 && octaves.every((o) => o === octaves[0]) ? octaves[0]! : 0;
+}
+
 export function goals(input: ReportInput): Goal[] {
   const out: Goal[] = [];
   const synthetic = input.synthetic ? "sintético, não vale como prova" : null;
   if (input.melodies) {
     const done = recorded(input.melodies);
     const pending = input.melodies.filter((m) => !m.result).reduce((sum, m) => sum + m.sample.notes.length, 0);
-    out.push(goal("Notas cantadas", TARGETS.melodia, done.map((m) => m.result.score), pending, `${done.length} de ${input.melodies.length} gravações`, synthetic));
+    const caveat = synthetic ?? (sharedOctave(input.melodies) !== 0 ? "confira a oitava" : null);
+    out.push(goal("Notas cantadas", TARGETS.melodia, done.map((m) => m.result.score), pending, `${done.length} de ${input.melodies.length} gravações`, caveat));
   }
   if (input.beats) {
     const { results, calibrated } = input.beats;
@@ -77,22 +87,35 @@ const goalTable = (input: ReportInput): string[] => table(
   ],
 );
 
+function octaveWarning(melodies: MelodyResult[]): string[] {
+  const octaves = sharedOctave(melodies);
+  if (octaves === 0) return [];
+  const distance = `cerca de ${Math.abs(octaves) === 1 ? "uma oitava" : `${Math.abs(octaves)} oitavas`} ${octaves > 0 ? "acima" : "abaixo"}`;
+  return [
+    `**Confira à mão: todas as melodias com a mesma oitava de diferença.** O detector ouviu ${distance} do roteiro em todas elas. ` +
+    `Isso é normal se a pessoa canta nessa região, mas um detector que erra sempre a oitava daria o mesmo resultado. Para conferir, ache num piano a nota que abre uma das gravações: ela deve estar ${distance} da primeira nota do roteiro.`, "",
+  ];
+}
+
 function melodySection(melodies: MelodyResult[]): string[] {
   return [
-    "## Melodias", "",
+    "## Melodias", "", ...octaveWarning(melodies),
     ...table(
-      ["Gravação", "Acerto", "Certas", "Altura errada", "Faltaram", "A mais", "F", "Só altura", "Transposição", "Começo", "Erro de tempo", "Detector"],
+      ["Gravação", "Acerto", "Certas", "Altura errada", "Faltaram", "A mais", "F", "Só altura", "Transposição", "Deslize", "Começo", "Erro de tempo", "Erro de duração", "Detector"],
       melodies.map(({ sample, result }) => {
         const name = `${sample.id}: ${sample.title}`;
-        if (!result) return [name, "sem gravação", ...Array<string>(10).fill("–")];
+        if (!result) return [name, "sem gravação", ...Array<string>(12).fill("–")];
         const s = result.score;
         return [
           name, pct(s.accuracy), `${s.correct} de ${s.expected}`, num(s.wrong), num(s.missing), num(s.extra), pct(s.fMeasure), pct(s.pitchOnly),
-          maybe(s.transposition, (v) => `${signed(v, 1)} st`), maybe(s.offsetSec, (v) => `${num(v, 2)} s`), maybe(s.timingMs, (v) => `${num(v)} ms`), `${num(result.detectMs)} ms`,
+          maybe(s.transposition, (v) => `${signed(v, 1)} st`), maybe(s.drift, (v) => `${signed(v, 1)} st`), maybe(s.offsetSec, (v) => `${num(v, 2)} s`),
+          maybe(s.timingMs, (v) => `${num(v)} ms`), maybe(s.lengthMs, (v) => `${num(v)} ms`), `${num(result.detectMs)} ms`,
         ];
       }),
     ), "",
-    "“Só altura” ignora o tempo. Se ele fica bem acima do acerto, o problema está no ritmo, não na altura.", "",
+    "- “Só altura” ignora o tempo. Se ele fica bem acima do acerto, o problema está no ritmo, não na altura.",
+    "- “Transposição” é a distância média entre o roteiro e a voz, em semitons (st). “Deslize” é quanto a afinação subiu ou desceu, aos poucos, da primeira à última nota. Os dois são da voz e não contam como erro.",
+    "- “Erro de duração” é a mediana das notas certas. Só informa: a meta não olha a duração.", "",
   ];
 }
 
@@ -186,17 +209,18 @@ function requestSection(requests: NonNullable<ReportInput["requests"]>): string[
   ];
 }
 
-/** Alturas ouvidas já sem a transposição, para comparar direto com o roteiro. */
+/** Alturas ouvidas já sem a transposição e o deslize, para comparar direto com o roteiro. */
 function worstMelody({ sample, result }: Recorded<MelodyResult>): string[] {
   const { score } = result;
   const notes = [...result.heard].sort((a, b) => a.startSec - b.startSec);
-  const name = (i: number): string => midiToPitch(notes[i]!.midi - (score.transposition ?? 0));
   const byExpected = new Map(score.pairs.map((p) => [p.expected, p]));
   const used = new Set(score.pairs.map((p) => p.detected));
-  const extras = notes.flatMap((n, i) => (used.has(i) ? [] : [`${name(i)} em ${num(n.startSec, 2)} s`]));
-  const heard = sample.notes.map((_, i) => {
+  const extras = notes.flatMap((n, i) => (used.has(i) ? [] : [`${midiToPitch(n.midi - (score.transposition ?? 0))} em ${num(n.startSec, 2)} s`]));
+  const heard = sample.notes.map((n, i) => {
     const p = byExpected.get(i);
-    return !p ? "faltou" : p.correct ? name(p.detected) : `${name(p.detected)} (${signed(p.cents, 0)} cents)`;
+    if (!p) return "faltou";
+    const name = midiToPitch(pitchToMidi(n.pitch)! + p.cents / 100);
+    return p.correct ? name : `${name} (${signed(p.cents, 0)} cents)`;
   });
   return [
     `- **${sample.id}: ${sample.title}**, ${pct(score.accuracy)}`,
@@ -247,9 +271,9 @@ function missingSection(input: ReportInput): string[] {
 const METHOD = [
   "## Como a conta é feita", "",
   "- **Acerto** é o número de eventos certos dividido pelos pedidos mais os que o detector inventou. Cada erro pesa uma vez. A coluna F mostra a medida F, usada em pesquisa, que é um pouco mais branda.",
-  `- **Nota certa:** até ${NOTE_TOLERANCE.cents} cents e ${NOTE_TOLERANCE.sec * 1000} ms de diferença, na ordem do roteiro. Antes, desconto uma única transposição e um único atraso por gravação: cada pessoa canta na sua região e começa quando quer.`,
+  `- **Nota certa:** até ${NOTE_TOLERANCE.cents} cents e ${NOTE_TOLERANCE.sec * 1000} ms de diferença, na ordem do roteiro. Antes, desconto uma única transposição e um único atraso por gravação: cada pessoa canta na sua região e começa quando quer. Também desconto um deslize constante da afinação, de até ${num(DRIFT_LIMIT.perNote * 100)} cents por nota e ${num(DRIFT_LIMIT.total)} semitons na melodia, para a meta medir o detector e não quem canta.`,
   `- **Batida certa:** até ${HIT_TOLERANCE_SEC * 1000} ms de diferença e o mesmo som, depois de descontar um único atraso por gravação.`,
-  "- **Pedido certo:** a primeira resposta traz todas as chamadas de uma das alternativas aceitas, em qualquer ordem e sem nenhuma outra mudança, e a música aceita o comando.",
+  "- **Pedido certo:** a primeira resposta traz todas as chamadas de uma das alternativas aceitas, em qualquer ordem e sem mudar mais nada no som, nem por outra chamada nem por um campo a mais, e a música aceita o comando.",
   "- **Situação:** só “passou” se a meta estiver garantida mesmo que tudo o que falta gravar saia errado. “Incompleto” quer dizer que o que falta ainda pode mudar o resultado.", "",
 ];
 

@@ -8,8 +8,8 @@ import { SYNTHETIC_MARKER } from "../src/env.ts";
 import { evaluate, readOptions } from "../src/evaluate.ts";
 import { callsOf } from "../src/manifest.ts";
 import { samplesOf, type BeatResult, type MelodyResult } from "../src/recordings.ts";
-import { goals, renderReport, type ReportInput } from "../src/report.ts";
-import { estimateUsd, runRequests } from "../src/requests.ts";
+import { goals, renderReport, verdictText, type ReportInput } from "../src/report.ts";
+import { estimate, runRequests } from "../src/requests.ts";
 import { scoreHits, scoreNotes } from "../src/score.ts";
 
 const requests = samplesOf("pedido");
@@ -19,9 +19,9 @@ const answer = (i: number): BrainDecision => {
 const brain = (decide: (input: BrainInput) => Promise<BrainDecision>): Brain => ({ kind: "helium", model: "gemini-helium", decide });
 const limit = () => Object.assign(new Error("acabou o limite"), { status: 429 });
 
-const heardNotes = (id: number, keep = 1) => {
+const heardNotes = (id: number, keep = 1, transposition = id % 2 ? -12 : -3) => {
   const sample = samplesOf("melodia")[id]!;
-  const heard = sample.notes.slice(0, Math.ceil(sample.notes.length * keep)).map((n) => ({ midi: pitchToMidi(n.pitch)! - 12, startSec: 0.5 + beatsToSeconds(n.startBeat, sample.bpm) }));
+  const heard = sample.notes.slice(0, Math.ceil(sample.notes.length * keep)).map((n) => ({ midi: pitchToMidi(n.pitch)! + transposition, startSec: 0.5 + beatsToSeconds(n.startBeat, sample.bpm), durationSec: beatsToSeconds(n.beats, sample.bpm) - 0.08 }));
   return { sample, result: { heard, score: scoreNotes(sample, heard), detectMs: 12 } } satisfies MelodyResult;
 };
 const heardHits = (id: number, wrong = false) => {
@@ -67,7 +67,17 @@ describe("pedidos em sequência", () => {
     const results = await runRequests({ brain: brain(async () => { if (n++ === 1) throw new Error("rede"); return answer(n - 1); }), samples: requests.slice(0, 3), pauseMs: 0 });
     expect(goals({ ...base, requests: { results, mode: "áudio", brain: "x", offline: false } })[0]).toMatchObject({ correct: 2, total: 2, pending: 1 });
   });
-  it("estima o custo do plano", () => expect(estimateUsd(40)).toBeCloseTo(0.39));
+  it("estima o custo pelo tamanho real do prompt, das funções e da música", async () => {
+    const server = await import("@songdev/server");
+    const real = estimate(server, requests);
+    // Uma revisão independente contou de 5.400 a 6.200 tokens antes do áudio. A folga é para o prompt poder mudar.
+    expect(real.inputTokens).toBeGreaterThan(5000);
+    expect(real.inputTokens).toBeLessThan(9000);
+    expect(real.usd).toBeCloseTo(40 * (real.inputTokens * 1.5e-6 + real.outputTokens * 7.5e-6));
+    const longer = estimate({ ...server, SYSTEM_PROMPT: server.SYSTEM_PROMPT.repeat(2) }, requests);
+    expect(longer.inputTokens).toBeGreaterThan(real.inputTokens + 2500);
+    expect(estimate(server, [])).toMatchObject({ usd: 0 });
+  });
 });
 
 describe("relatório", () => {
@@ -103,6 +113,30 @@ describe("relatório", () => {
     expect(text).not.toMatch(/NaN|undefined|Infinity/);
     const widths = text.split("\n").filter((l) => l.startsWith("|")).map((l) => l.replaceAll("\\|", "").split("|").length);
     expect(Math.min(...widths)).toBeGreaterThan(3);
+  });
+  it("pede uma conferência quando todas as melodias saem com a mesma oitava de diferença", () => {
+    const render = (...transpositions: number[]) => {
+      const input = { ...base, melodies: transpositions.map((t, k) => heardNotes(k, 1, t)) };
+      return { verdict: verdictText(goals(input)[0]!), text: renderReport(input) };
+    };
+    const flagged = render(-12, -12.3, -11.8);
+    expect(flagged.verdict).toMatch(/^incompleto|^passou/);
+    expect(flagged.verdict).toContain("confira a oitava");
+    expect(flagged.text).toContain("todas as melodias com a mesma oitava de diferença");
+    expect(flagged.text).toContain("uma oitava abaixo");
+    expect(render(12, 12).text).toContain("uma oitava acima");
+    for (const other of [render(-12, 0, -12), render(0, 0.4, -0.3), render(3, 4, 2), render(-12)]) {
+      expect(other.verdict).toBe("passou");
+      expect(other.text).not.toContain("mesma oitava de diferença");
+    }
+  });
+  it("mostra o deslize e o erro de duração de cada melodia", () => {
+    const { sample, result } = heardNotes(2);
+    const heard = result.heard.map((n, i) => ({ ...n, midi: n.midi + (1.2 * i) / (sample.notes.length - 1) }));
+    const text = renderReport({ ...base, melodies: [{ sample, result: { heard, score: scoreNotes(sample, heard), detectMs: 1 } }] });
+    expect(text).toMatch(/\| Transposição \| Deslize \|/);
+    expect(text).toMatch(/melodia-03[^\n]*\| 100% \|[^\n]*\| \+1,2 st \|[^\n]*\| 80 ms \|/);
+    expect(text).not.toContain("Piores casos");
   });
   it("marca o áudio sintético, o texto e o modo sem chave", async () => {
     let i = 0;
@@ -143,7 +177,7 @@ describe("linha de comando", () => {
     const log: string[] = [];
     const bodies: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,01/);
+      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,01[\s\S]*[5-8]\.\d00 tokens de entrada/);
       bodies.push(await new Request(input, init).text());
       return new Response(JSON.stringify({
         candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "set_song", args: { bpm: 120 } } }, { functionCall: { name: "mix_part", args: { part_id: "teclado-base", muted: true } } }] }, finishReason: "STOP" }],
