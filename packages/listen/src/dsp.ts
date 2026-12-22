@@ -21,16 +21,24 @@ export function biquad(input: Float32Array, sampleRate: number, type: "low" | "h
   const w = (2 * Math.PI * Math.min(cutoffHz, sampleRate * 0.45)) / sampleRate;
   const cos = Math.cos(w);
   const alpha = Math.sin(w) / Math.SQRT2;
-  const a0 = 1 + alpha;
-  const edge = (type === "low" ? 1 - cos : 1 + cos) / (2 * a0);
-  const b1 = (type === "low" ? 2 : -2) * edge;
-  const a1 = (-2 * cos) / a0;
-  const a2 = (1 - alpha) / a0;
+  const edge = (type === "low" ? 1 - cos : 1 + cos) / 2;
+  return filter(input, [edge, type === "low" ? 2 * edge : -2 * edge, edge], [1 + alpha, -2 * cos, 1 - alpha]);
+}
+
+/** Tira uma faixa estreita em torno de hz e deixa o resto passar. */
+export function notch(input: Float32Array, sampleRate: number, hz: number, widthHz: number): Float32Array {
+  const cos = Math.cos((2 * Math.PI * hz) / sampleRate);
+  const alpha = Math.tan((Math.PI * widthHz) / sampleRate);
+  return filter(input, [1, -2 * cos, 1], [1 + alpha, -2 * cos, 1 - alpha]);
+}
+
+function filter(input: Float32Array, b: [number, number, number], a: [number, number, number]): Float32Array {
+  const b0 = b[0] / a[0], b1 = b[1] / a[0], b2 = b[2] / a[0], a1 = a[1] / a[0], a2 = a[2] / a[0];
   const output = new Float32Array(input.length);
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   for (let i = 0; i < input.length; i++) {
     const x = input[i]!;
-    const y = edge * x + b1 * x1 + edge * x2 - a1 * y1 - a2 * y2;
+    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
     x2 = x1; x1 = x;
     y2 = y1; y1 = y;
     output[i] = y;

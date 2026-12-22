@@ -4,6 +4,7 @@ import { detectNotes } from "../src/index.ts";
 import { addNoise, matchNotes, phrase, sing } from "./voice.ts";
 
 const RATES = [44100, 48000];
+const rms = (samples: Float32Array): number => Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
 /** Com graus conjuntos, repetidas, salto de oitava e volta. */
 const MELODY = [0, 2, 4, 5, 7, 7, 4, 0, 0, 12, 11, 9, 7, 7, 2, 0];
 const at = (base: number): number[] => MELODY.map((step) => base + step);
@@ -68,6 +69,37 @@ describe("detectNotes: voz sintética", () => {
     expect(detectNotes(sing(phrase([48, 60, 48], 0.4, "a"))).map((n) => Math.round(n.midi))).toEqual([48, 60, 48]);
   });
 
+  it("ouve quem canta muito baixo", () => {
+    for (const levelDb of [-40, -50, -55]) {
+      const sung = phrase([57, 60, 64, 62, 60, 57], 0.35, "da");
+      const rec = sing(sung, { snrDb: 30 });
+      const gain = 10 ** (levelDb / 20) / rms(rec.samples);
+      const score = matchNotes(detectNotes({ ...rec, samples: rec.samples.map((v) => v * gain) }), sung);
+      expect(score, `voz a ${levelDb} dBFS`).toMatchObject({ recall: 1, precision: 1 });
+    }
+  });
+
+  it.each([[60, [1]], [120, [1]], [50, [1, 0.8, 0.5]], [60, [1, 0.8, 0.5]]] as const)("ignora o zumbido da rede elétrica (%i Hz, harmônicos %j)", (hz, harmonics) => {
+    for (const db of [-20, -26]) {
+      for (const base of [48, 60]) {
+        const sung = phrase([0, 4, 7, 5, 4, 0].map((step) => base + step), 0.35, "ta").map((n, i) => ({ ...n, startSec: n.startSec + 0.4 + (i > 2 ? 0.5 : 0) }));
+        const rec = sing(sung, { tailSec: 0.6 });
+        const amplitude = rms(rec.samples) * 1.4 * Math.SQRT2 * 10 ** (db / 20);
+        rec.samples.forEach((v, i) => {
+          const time = i / rec.sampleRate;
+          rec.samples[i] = v + amplitude * harmonics.reduce<number>((sum, gain, h) => sum + gain * Math.sin(2 * Math.PI * hz * 1.0004 * (h + 1) * time), 0);
+        });
+        expect(matchNotes(detectNotes(rec), sung), `${db} dB, base ${base}`).toMatchObject({ recall: 1, precision: 1 });
+      }
+    }
+  });
+
+  it("não confunde com zumbido quem canta perto de 120 Hz", () => {
+    const midi = hzToMidi(120);
+    const sung = [{ midi, startSec: 0.1, durationSec: 1.2, level: 0.15 }, { midi: midi + 7, startSec: 1.3, durationSec: 0.8 }, { midi, startSec: 2.1, durationSec: 0.8 }];
+    expect(matchNotes(detectNotes(sing(sung, { tailSec: 0, snrDb: 50 })), sung)).toMatchObject({ recall: 1, precision: 1 });
+  });
+
   it("devolve a desafinação real, com hz e midi combinando", () => {
     const [note] = detectNotes(sing([{ midi: 57.35, startSec: 0.2, durationSec: 0.6 }]));
     expect(Math.abs(note!.midi - 57.35)).toBeLessThan(0.05);
@@ -108,6 +140,18 @@ describe("detectNotes: o que não é nota", () => {
       addNoise(breath, 0.08, seed);
       for (let i = 0; i < breath.length; i++) breath[i] = breath[i]! * Math.sin((Math.PI * i) / breath.length) ** 2;
       expect(detectNotes({ samples: breath, sampleRate: 48000 }), "sopro").toEqual([]);
+    }
+  });
+
+  it("devolve zero notas em sala quieta, mesmo com ruído ou zumbido fraco", () => {
+    for (const level of [0.0003, 0.001, 0.002, 0.003]) {
+      const noisy = new Float32Array(144000);
+      addNoise(noisy, level, 5);
+      expect(detectNotes({ samples: noisy, sampleRate: 48000 }), `ruído ${level}`).toEqual([]);
+      for (const hz of [60, 100, 120, 137]) {
+        const hum = noisy.map((v, i) => v * 0.1 + level * Math.SQRT2 * Math.sin((2 * Math.PI * hz * i) / 48000));
+        expect(detectNotes({ samples: hum, sampleRate: 48000 }), `zumbido de ${hz} Hz em ${level}`).toEqual([]);
+      }
     }
   });
 

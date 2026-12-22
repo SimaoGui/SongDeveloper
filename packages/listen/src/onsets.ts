@@ -1,4 +1,4 @@
-import { clamp, median, PowerSpectrum, quantile } from "./dsp.ts";
+import { median, PowerSpectrum, quantile } from "./dsp.ts";
 import type { Recording } from "./types.ts";
 
 export const ONSET_HOP_SEC = 0.005;
@@ -10,9 +10,13 @@ export const ONSET_THRESHOLD = 0.11;
 const MEDIAN_REACH_SEC = 0.15;
 /** Quanto o som precisa subir acima do fundo da gravação. Ruído contínuo varia menos que isto. */
 const MIN_RISE_DB = 9;
+/** Em "da-da-da" sem pausa o fundo é a própria voz; aí basta subir isto em relação aos 100 ms anteriores. */
+const LOCAL_RISE_DB = 10;
+const LOCAL_REACH_SEC = 0.1;
 /** Sons mais fracos que isto, em relação ao mais forte, são respiração ou vazamento. */
 const QUIETEST_HIT_DB = -32;
-const MIN_RMS = 0.002;
+/** Se nem o som mais forte chega aqui (-62 dBFS), só há o fundo da sala. */
+const MIN_RMS = 0.0008;
 /** Compara com o espectro de 15 ms antes, para pegar ataques que não cabem em um passo. */
 const FLUX_LAG = 3;
 const LOW_HZ = 50;
@@ -21,7 +25,7 @@ const BANDS = 28;
 /** Abaixo disto as faixas têm largura parecida; acima, crescem com a frequência. Dá peso ao chimbal, que é só agudo. */
 const LINEAR_BELOW_HZ = 700;
 
-export interface Onset { timeSec: number; strength: number }
+export interface Onset { timeSec: number }
 
 export interface OnsetAnalysis {
   /** Inícios de sons percussivos, em ordem. */
@@ -39,24 +43,23 @@ export function detectOnsets({ samples, sampleRate }: Recording): OnsetAnalysis 
   const background = quantile(levels, 0.15);
   const quietSec = Array.from(levels.keys()).filter((k) => levels[k]! <= background).map((k) => k * ONSET_HOP_SEC);
   if (loudest < 20 * Math.log10(MIN_RMS)) return { onsets: [], quietSec };
-  const minLevel = Math.max(background + MIN_RISE_DB, loudest + QUIETEST_HIT_DB);
 
   const reach = Math.round(MEDIAN_REACH_SEC / ONSET_HOP_SEC);
   const strongest = quantile(flux, 1);
-  const ahead = Math.round(0.03 / ONSET_HOP_SEC);
+  const ahead = Math.round(0.03 / ONSET_HOP_SEC), behind = Math.round(LOCAL_REACH_SEC / ONSET_HOP_SEC);
   const onsets: Onset[] = [];
   for (let k = 0; k < count; k++) {
     const value = flux[k]!;
     if (value <= (flux[k - 1] ?? 0) || value < (flux[k + 1] ?? 0)) continue;
     const around = median(flux.subarray(Math.max(0, k - reach), k + reach + 1));
     if (value - around < strongest * ONSET_THRESHOLD) continue;
-    if (Math.max(...levels.subarray(k, k + ahead)) < minLevel) continue;
+    const level = Math.max(...levels.subarray(k, k + ahead));
+    const before = Math.min(...levels.subarray(Math.max(0, k - behind), k + 1));
+    if (level < loudest + QUIETEST_HIT_DB || level < Math.min(background + MIN_RISE_DB, before + LOCAL_RISE_DB)) continue;
     const timeSec = refineOnset(samples, sampleRate, k * ONSET_HOP_SEC);
     const previous = onsets.at(-1);
-    if (previous && timeSec - previous.timeSec < MIN_GAP_SEC) previous.strength = Math.max(previous.strength, value);
-    else onsets.push({ timeSec, strength: value });
+    if (!previous || timeSec - previous.timeSec >= MIN_GAP_SEC) onsets.push({ timeSec });
   }
-  for (const onset of onsets) onset.strength = clamp(onset.strength / strongest, 0, 1);
   return { onsets, quietSec };
 }
 

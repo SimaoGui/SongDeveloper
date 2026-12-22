@@ -3,6 +3,7 @@ import type { Key } from "@songdev/core";
 import { describe, expect, it } from "vitest";
 import { hitsToLoop, notesToLoop, tuningOffset } from "../src/index.ts";
 import type { AlignOptions, DetectedHit, DetectedNote } from "../src/index.ts";
+import { random } from "./voice.ts";
 
 /** A 120 BPM, 1 segundo são 2 batidas. */
 const options = (extra: Partial<AlignOptions> = {}): AlignOptions =>
@@ -57,6 +58,43 @@ describe("notesToLoop", () => {
     it("corta a nota que passaria do fim do loop", () => {
       expect(notesToLoop([sung(57, 0, 5)], options({ startBeat: 15 }))[0]).toMatchObject({ startBeat: 15, beats: 1 });
       expect(notesToLoop([sung(57, 0, 60)], options())[0]).toMatchObject({ startBeat: 0, beats: 16 });
+    });
+  });
+
+  describe("gravação que começou na contagem (fromStart)", () => {
+    // 0,15 s antes do tempo 0. A tela pode mandar a posição negativa ou já dobrada para dentro do loop.
+    const countIn = [{ startBeat: -0.3, fromStart: true }, { startBeat: 15.7, fromStart: true }];
+
+    it("leva a primeira nota adiantada para o tempo 0 e mantém onde ela acaba", () => {
+      for (const extra of countIn) {
+        for (const earlySec of [0, 0.03, 0.08, 0.13]) {
+          const first = sung(60, 0.15 - earlySec, 0.5 + earlySec);
+          const notes = notesToLoop([first, sung(64, 0.65, 0.5)], options(extra));
+          expect(notes.map((n) => [n.pitch, n.startBeat, n.beats]), `adiantada ${earlySec} s`).toEqual([["C4", 0, 1], ["E4", 1, 1]]);
+        }
+      }
+      // Sem a opção, quem entrou cedo demais é o fim da volta anterior.
+      expect(notesToLoop([sung(60, 0.02, 0.63)], options({ startBeat: -0.3 }))[0]!.startBeat).toBe(15.75);
+    });
+
+    it("não perde uma nota curta que acabou antes do tempo 0, mas ignora o que veio durante a contagem", () => {
+      expect(notesToLoop([sung(60, 0.01, 0.1)], options(countIn[0]))[0]).toMatchObject({ pitch: "C4", startBeat: 0, beats: 0.25 });
+      const notes = notesToLoop([sung(50, 0.5, 0.2), sung(60, 2, 0.5)], options({ startBeat: -4, fromStart: true }));
+      expect(notes.map((n) => [n.pitch, n.startBeat])).toEqual([["C4", 0]]);
+    });
+
+    it("continua dando a volta no fim do loop", () => {
+      const notes = notesToLoop([sung(60, 0.15, 0.5), sung(64, 9.15, 0.5)], options(countIn[0]));
+      expect(notes.map((n) => [n.pitch, n.startBeat])).toEqual([["C4", 0], ["E4", 2]]);
+    });
+
+    it("vale também para as batidas", () => {
+      for (const extra of countIn) {
+        const hits = hitsToLoop([hit("kick", 0.02), hit("snare", 0.65)], options(extra));
+        expect(hits.map((h) => [h.drum, h.startBeat])).toEqual([["kick", 0], ["snare", 1]]);
+      }
+      expect(hitsToLoop([hit("snare", 0.5), hit("kick", 1.9)], options({ startBeat: -4, fromStart: true })).map((h) => h.drum)).toEqual(["kick"]);
+      expect(hitsToLoop([hit("kick", 0.02)], options({ startBeat: -0.3 }))[0]!.startBeat).toBe(15.75);
     });
   });
 
@@ -130,6 +168,36 @@ describe("desafinação constante", () => {
     expect(tuningOffset(scattered)).toBe(0);
     expect(midis(scattered)).toEqual(scattered.map((n) => Math.round(n.midi)));
     expect(tuningOffset([sung(57.4, 0, 1), sung(60.4, 1, 1)])).toBe(0);
+  });
+
+  it("com o tom, corrige o desvio mesmo quando cada nota também erra um pouco", () => {
+    // Amador simulado: 12 notas, todas deslocadas igual e cada uma com seu erro.
+    const next = random(3), gauss = (): number => Math.sqrt(-2 * Math.log(next() + 1e-12)) * Math.cos(2 * Math.PI * next());
+    const phrase = [57, 59, 60, 62, 64, 65, 64, 62, 60, 59, 60, 57];
+    const share = (shift: number, error: number): number => {
+      let right = 0;
+      for (let take = 0; take < 40; take++) {
+        const notes = phrase.map((midi, i) => sung(midi + shift + error * gauss(), i * 0.5, 0.45));
+        midis(notes, A_MINOR).forEach((midi, i) => { if (midi === phrase[i]) right++; });
+      }
+      return right / phrase.length / 40;
+    };
+    for (const shift of [-0.5, -0.4, 0.4, 0.5]) expect(share(shift, 0.2), `desvio ${shift}`).toBeGreaterThan(0.97);
+    // Quem está afinado na média e só oscila não pode sair muito pior do que entrou (97% sem correção).
+    expect(share(0, 0.3)).toBeGreaterThan(0.93);
+  });
+
+  it("mantém a sétima elevada do tom menor em qualquer desvio", () => {
+    const withLeadingTone = [69, 68, 69, 71, 72, 68, 69];
+    for (const shift of shifts) {
+      const notes = withLeadingTone.map((midi, i) => sung(midi + shift + wobble[i]!, i * 0.5, 0.45));
+      expect(midis(notes, A_MINOR), `desvio ${shift}`).toEqual(withLeadingTone);
+    }
+  });
+
+  it("com o tom, não puxa a melodia por causa de uma nota de passagem fora dele", () => {
+    expect(midis([57, 60, 60.45, 62, 64, 57].map((midi, i) => sung(midi, i * 0.5, 0.45)), A_MINOR)).toEqual([57, 60, 60, 62, 64, 57]);
+    expect(tuningOffset([sung(57.4, 0, 1), sung(60.4, 1, 1)], A_MINOR)).toBe(0);
   });
 
   it("não deixa uma única nota longa decidir por todas", () => {

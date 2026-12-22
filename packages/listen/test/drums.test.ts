@@ -75,6 +75,26 @@ describe("detectHits: boca sintética", () => {
     expect(detectHits(sing(phrase([50, 50, 50], 0.4, "ta")))).toHaveLength(3);
   });
 
+  it("ouve sílabas ligadas, sem silêncio entre elas", () => {
+    for (const syllable of ["da", "la", "ta"] as const) {
+      for (const stepSec of [0.25, 0.5]) {
+        const count = Math.round(6 / stepSec);
+        expect(detectHits(sing(phrase(Array<number>(count).fill(50), stepSec, syllable, 0.2), { tailSec: 0 })), `${syllable} a cada ${stepSec} s`).toHaveLength(count);
+      }
+    }
+  });
+
+  it("aceita gravação baixa e microfone com corrente contínua ou vibração", () => {
+    const played = groove(pattern, 0.4);
+    const clean = beatbox(played);
+    for (const [gain, offset, rumble] of [[0.01, 0, 0], [0.1, 0.02, 0], [0.2, -0.02, 0], [0.2, 0, 0.03]] as const) {
+      const samples = clean.samples.map((v, i) => v * gain + offset + rumble * Math.sin((2 * Math.PI * 8 * i) / clean.sampleRate));
+      const result = score(detectHits({ ...clean, samples }), played);
+      expect(result, `ganho ${gain}, deslocamento ${offset}, vibração ${rumble}`).toMatchObject({ detected: 1, extra: 0 });
+      expect(result.right).toBeGreaterThanOrEqual(0.9);
+    }
+  });
+
   it("uma amostra inválida não apaga as batidas", () => {
     const played = groove(["tum", "pa", "ts"], 0.4);
     const rec = beatbox(played);
@@ -114,6 +134,32 @@ describe("perfil da pessoa", () => {
     ]);
     const hits = detectHits(beatbox(groove(["tum", "pa", "tum", "pa"], 0.4), { seed: 43 }), custom);
     expect(hits.map((h) => h.drum)).toEqual(["tom", "clap", "tom", "clap"]);
+  });
+
+  it("com perfil incompleto, as regras respondem pelos sons que a pessoa não gravou", () => {
+    const played = groove(["tum", "ts", "pa", "ts", "tum", "ts", "pa", "tsss"], 0.4);
+    const rec = beatbox(played, { seed: 51 });
+    const partial = (...drums: DrumId[]) => ({ ...profile, examples: profile.examples.filter((e) => drums.includes(e.drum)) });
+    for (const drums of [["kick"], ["snare"], ["kick", "snare"], ["snare", "hihat_closed"]] as DrumId[][]) {
+      const found = detectHits(rec, partial(...drums));
+      // O "tsss" vira o chimbal que a pessoa gravou, quando ela gravou um.
+      const right = found.filter((h, i) => h.drum === EXPECTED[played[i]!.sound] || (i === 7 && h.drum === "hihat_closed"));
+      expect(right, `só ${drums.join(" e ")}`).toHaveLength(played.length);
+    }
+  });
+
+  it("ignora exemplos estragados sem quebrar", () => {
+    const rec = beatbox(groove(["tum", "pa", "ts"], 0.4));
+    const byRules = detectHits(rec), good = profile.examples[0]!;
+    const zeros = good.features.map(() => 0);
+    const broken: unknown[] = [
+      null, undefined, "x", {}, { version: 2, examples: profile.examples }, { version: 1 }, { version: 1, examples: null }, { version: 1, examples: { length: 3 } },
+      { version: 1, examples: [null, 7, {}, { drum: "kick" }, { drum: "cowbell", features: zeros }, { drum: "kick", features: "abc" }] },
+      { version: 1, examples: [{ drum: "kick", features: zeros.map(() => NaN) }, { drum: "snare", features: zeros.map(() => 1e300) }, { drum: "snare", features: zeros.map(String) }] },
+    ];
+    for (const value of broken) expect(detectHits(rec, value as typeof profile), JSON.stringify(value)).toEqual(byRules);
+    const mixed = { version: 1, examples: [null, ...profile.examples, { drum: "cowbell", features: zeros }] } as unknown as typeof profile;
+    expect(detectHits(rec, mixed)).toEqual(detectHits(rec, profile));
   });
 
   it("volta às regras quando o perfil está vazio ou não serve", () => {

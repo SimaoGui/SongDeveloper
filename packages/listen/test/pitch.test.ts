@@ -38,6 +38,16 @@ describe("trackPitch", () => {
     expect(trackPitch({ samples: tone(120, 0.003, 48000), sampleRate: 48000 }).every((f) => f.hz === null)).toBe(true);
   });
 
+  it("não vê altura em assobio acima da faixa, em vez de inventar uma nota grave", () => {
+    for (const hz of [1120, 1400, 1900, 2800]) {
+      const samples = tone(hz, 0.1, 48000);
+      addNoise(samples, 0.001, 4);
+      expect(trackPitch({ samples, sampleRate: 48000 }).filter((f) => f.hz !== null), `assobio de ${hz} Hz`).toHaveLength(0);
+      expect(livePitch(samples.slice(20000, 20000 + LIVE_FRAME_SIZE), 48000).hz, `ao vivo, ${hz} Hz`).toBeNull();
+    }
+    expect(trackPitch({ samples: tone(1000, 0.1, 48000), sampleRate: 48000 }).filter((f) => f.hz !== null && Math.abs(f.hz - 1000) < 5).length).toBeGreaterThan(90);
+  });
+
   it("segue notas fracas em gravação sem pausa", () => {
     const frames = trackPitch(sing([
       { midi: 60, startSec: 0, durationSec: 1, level: 0.12 },

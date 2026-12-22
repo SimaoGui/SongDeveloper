@@ -1,5 +1,6 @@
+import { DRUMS } from "@songdev/core";
 import type { DrumId } from "@songdev/core";
-import { clamp, finiteSamples, PowerSpectrum } from "./dsp.ts";
+import { biquad, clamp, finiteSamples, PowerSpectrum } from "./dsp.ts";
 import { detectOnsets } from "./onsets.ts";
 import type { DetectedHit, DrumProfile, Recording } from "./types.ts";
 
@@ -28,6 +29,14 @@ const RULE_VOTE_SHARE = 0.4;
 /** Desvio mínimo usado para normalizar, para uma medida quase constante nas amostras não dominar a distância. */
 const MIN_SPREAD = 0.25;
 const MAX_EXAMPLES_PER_RECORDING = 16;
+/** Nenhuma medida real chega perto disto; um valor assim veio de um perfil estragado. */
+const MAX_FEATURE = 50;
+/** Abaixo disto só há corrente contínua e vibração da mesa, que alguns microfones gravam. */
+const RUMBLE_HZ = 30;
+/** Sons que a pessoa pode ter gravado um no lugar do outro. */
+const FAMILY: Record<DrumId, "grave" | "médio" | "agudo"> = {
+  kick: "grave", tom: "grave", snare: "médio", clap: "médio", hihat_closed: "agudo", hihat_open: "agudo",
+};
 
 /** Limites das faixas de energia, em Hz. */
 const BAND_EDGES_HZ = [40, 150, 300, 600, 1200, 2500, 5000, 11000] as const;
@@ -116,8 +125,14 @@ function toFeatures(shape: HitShape): number[] {
 
 interface Hit { startSec: number; shape: HitShape }
 
+/** A média sai antes do filtro: começar a gravação já deslocada do zero soaria como uma batida. */
+function withoutRumble(samples: Float32Array, sampleRate: number): Float32Array {
+  const mean = samples.reduce((sum, v) => sum + v, 0) / (samples.length || 1);
+  return biquad(samples.map((v) => v - mean), sampleRate, "high", RUMBLE_HZ);
+}
+
 function measureHits({ samples, sampleRate }: Recording): Hit[] {
-  const rec = { samples: finiteSamples(samples), sampleRate };
+  const rec = { samples: withoutRumble(finiteSamples(samples), sampleRate), sampleRate };
   const { onsets, quietSec } = detectOnsets(rec);
   const background = backgroundPower(rec, quietSec);
   const spectrum = new PowerSpectrum(FRAME_SIZE);
@@ -155,18 +170,29 @@ export function classifyByRules({ centroid, decaySec }: HitShape): Guess {
   return { drum: decaySec > OPEN_HIHAT_MIN_SEC ? "hihat_open" : "hihat_closed", confidence };
 }
 
+const FEATURE_COUNT = BAND_EDGES_HZ.length + 3;
+
+/** O perfil vem do armazenamento do navegador, então pode estar velho ou estragado: fica só o que dá para usar. */
+function usableExamples(profile: DrumProfile): DrumProfile["examples"] {
+  const examples: unknown = profile?.version === 1 ? profile.examples : null;
+  if (!Array.isArray(examples)) return [];
+  return examples.filter((e): e is DrumProfile["examples"][number] =>
+    DRUMS.includes(e?.drum) && Array.isArray(e.features) && e.features.length === FEATURE_COUNT
+    && e.features.every((v: unknown) => typeof v === "number" && Math.abs(v) <= MAX_FEATURE));
+}
+
 /** Vizinhos mais próximos entre as amostras da pessoa. Devolve undefined se o perfil não servir. */
 function profileClassifier(profile: DrumProfile): ((shape: HitShape) => Guess) | undefined {
-  const size = BAND_EDGES_HZ.length + 3;
-  const examples = profile.version === 1
-    ? profile.examples.filter((e) => e.features.length === size && e.features.every(Number.isFinite))
-    : [];
+  const examples = usableExamples(profile);
   if (examples.length === 0) return undefined;
-  const spread = Array.from({ length: size }, (_, f) => {
+  const spread = Array.from({ length: FEATURE_COUNT }, (_, f) => {
     const mean = examples.reduce((sum, e) => sum + e.features[f]!, 0) / examples.length;
     return Math.max(MIN_SPREAD, Math.sqrt(examples.reduce((sum, e) => sum + (e.features[f]! - mean) ** 2, 0) / examples.length));
   });
   return (shape) => {
+    const rule = classifyByRules(shape);
+    // Quem só gravou o bumbo não pode ver a caixa e o chimbal virarem bumbo.
+    if (!examples.some((e) => FAMILY[e.drum] === FAMILY[rule.drum])) return rule;
     const features = toFeatures(shape);
     const nearest = examples
       .map(({ drum, features: known }) => ({ drum, distance: Math.hypot(...known.map((v, f) => (v - features[f]!) / spread[f]!)) }))
@@ -179,7 +205,6 @@ function profileClassifier(profile: DrumProfile): ((shape: HitShape) => Guess) |
       votes.set(drum, (votes.get(drum) ?? 0) + vote);
       total += vote;
     }
-    const rule = classifyByRules(shape);
     if (examples.some((e) => e.drum === rule.drum)) {
       const vote = total * RULE_VOTE_SHARE;
       votes.set(rule.drum, (votes.get(rule.drum) ?? 0) + vote);

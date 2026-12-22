@@ -1,6 +1,7 @@
 import { hzToMidi } from "@songdev/core";
 import { PitchDetector } from "pitchy";
 import { biquad, clamp, finiteSamples, quantile } from "./dsp.ts";
+import { removeMainsHum } from "./hum.ts";
 import type { PitchFrame, Recording } from "./types.ts";
 
 export const LIVE_FRAME_SIZE = 2048;
@@ -12,10 +13,13 @@ export const MAX_HZ = 1100;
 export const MIN_CLARITY = 0.8;
 /** Passagens rápidas borram a janela: colado em um quadro claro, basta esta clareza para a nota não falhar no meio. */
 const LINKED_CLARITY = 0.6;
-/** Volume abaixo do qual nem vale medir (cerca de -56 dBFS). */
-const MIN_RMS = 0.0015;
-/** Se nem o trecho mais forte chega aqui (-48 dBFS), só há zumbido ou silêncio. */
-const MIN_VOICE_RMS = 0.004;
+/** Volume abaixo do qual nem vale medir (cerca de -70 dBFS). */
+const MIN_RMS = 0.0003;
+/** Se nem o trecho mais forte chega aqui (-62 dBFS), só há silêncio. */
+const MIN_VOICE_RMS = 0.0008;
+/** Entre o limite acima e este (-48 dBFS) pode ser voz baixa ou o zumbido da sala; só a voz varia de volume pelo menos tantas vezes. */
+const SOFT_VOICE_RMS = 0.004;
+const SOFT_VOICE_CONTRAST = 3;
 /** Corta o que está 34 dB abaixo do trecho forte. */
 const LOUD_GATE = 0.02;
 /** Quanto a voz precisa passar do ruído de fundo da gravação. */
@@ -40,6 +44,8 @@ const CHECK_STRIDE = 4;
 /** Custo de escolher um período mais longo que o primeiro achado: sem ele, o dobro do período empata sempre. */
 const LONGER_PERIOD_COST = 0.5;
 const MAX_CANDIDATE_COST = 3;
+/** Sobra tolerada em qualquer período: abaixo dela, um zumbido fraco escolheria o período que o explica melhor que a voz. */
+const RESIDUAL_FLOOR = 0.05;
 /** Custo por semitom entre quadros vizinhos: quadros duvidosos seguem os vizinhos seguros. */
 const JUMP_COST = 0.25;
 /** Depois de uma pausa destas, a altura anterior não influencia mais. */
@@ -67,13 +73,15 @@ function candidatesOf(frame: Float32Array, sampleRate: number): Candidate[] {
     if (lag >= shortest && lag <= longest) peaks.push({ ...peakNear(frame, lag), longer: multiple > 1 });
   }
   const best = Math.max(...peaks.map((p) => p.value));
+  // Assobio acima da faixa: os múltiplos do período explicam o som igualmente bem, mas dariam notas que ninguém fez.
+  if (first.lag < shortest && first.value >= best * 0.98) return [];
   return peaks
     .filter((p) => p.lag >= shortest && p.lag <= longest)
     .map(({ lag, value, longer }) => ({
       hz: sampleRate / lag,
       clarity: value,
       // O que cada período deixa sem explicar, comparado ao melhor. O ruído atrapalha todos por igual e não muda a escolha.
-      cost: Math.min(MAX_CANDIDATE_COST, (1 - value) / (1 - best + 0.005)) + (longer ? LONGER_PERIOD_COST : 0),
+      cost: Math.min(MAX_CANDIDATE_COST, (1 - value) / (1 - best + RESIDUAL_FLOOR)) + (longer ? LONGER_PERIOD_COST : 0),
     }));
 }
 
@@ -124,7 +132,8 @@ function frameRms(frame: Float32Array): number {
 export function trackPitch(rec: Recording): PitchFrame[] {
   const { samples, sampleRate } = rec;
   if (samples.length === 0 || !(sampleRate > 0)) return [];
-  const clean = biquad(biquad(finiteSamples(samples), sampleRate, "high", HIGHPASS_HZ), sampleRate, "low", LOWPASS_HZ);
+  const band = biquad(biquad(finiteSamples(samples), sampleRate, "high", HIGHPASS_HZ), sampleRate, "low", LOWPASS_HZ);
+  const clean = removeMainsHum(band, sampleRate);
   const count = Math.floor(samples.length / sampleRate / HOP_SEC) + 1;
   const frame = new Float32Array(LIVE_FRAME_SIZE);
   const load = (k: number): void => {
@@ -134,14 +143,18 @@ export function trackPitch(rec: Recording): PitchFrame[] {
   const levels = new Float64Array(count);
   for (let k = 0; k < count; k++) { load(k); levels[k] = frameRms(frame); }
   const loud = quantile(levels, 0.98);
-  const quietest = loud < MIN_VOICE_RMS ? Infinity : Math.max(MIN_RMS, loud * LOUD_GATE);
+  const background = quantile(levels, 0.05);
+  const noVoice = loud < MIN_VOICE_RMS || (loud < SOFT_VOICE_RMS && loud < background * SOFT_VOICE_CONTRAST);
+  const quietest = noVoice ? Infinity : Math.max(MIN_RMS, loud * LOUD_GATE);
   const candidates = Array.from(levels, (rms, k) => {
     if (rms < quietest) return [];
     load(k);
     return candidatesOf(frame, sampleRate);
   });
   const chosen = choosePath(candidates);
-  const noise = quantile(levels.filter((_, k) => candidates[k]!.length > 0 && (chosen[k]?.clarity ?? 0) < NOISE_CLARITY), 0.25);
+  const unpitched = quantile(levels.filter((_, k) => candidates[k]!.length > 0 && (chosen[k]?.clarity ?? 0) < NOISE_CLARITY), 0.25);
+  // O zumbido tem altura e não conta como ruído acima; o volume dos instantes mais quietos o inclui.
+  const noise = Math.max(unpitched, background);
   const gate = Math.max(quietest, Math.min(noise * NOISE_MARGIN, loud * NOISE_GATE_LIMIT));
   const voiced = linkVoiced(Array.from(levels, (rms, k) => (rms >= gate ? (chosen[k]?.clarity ?? 0) : 0)));
   return Array.from(levels, (rms, k) => {

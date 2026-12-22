@@ -20,6 +20,11 @@ export interface AlignOptions {
   startBeat: number;
   /** "loop": respeita a posição em que a pessoa cantou. "first-event": o primeiro som vira o tempo 0. */
   anchor: "loop" | "first-event";
+  /**
+   * A gravação começou na contagem: nada vem antes do tempo 0, e quem entrou adiantado conta como tempo 0.
+   * Sem isto, o que cai antes do tempo 0 é o fim da volta anterior. Só vale com anchor "loop".
+   */
+  fromStart?: boolean | undefined;
   /** Tamanho da grade em batidas. 0.25 = semicolcheia. */
   grid: number;
   /** 0 mantém o tempo cantado; 1 cola na grade. */
