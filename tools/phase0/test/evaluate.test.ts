@@ -177,7 +177,7 @@ describe("linha de comando", () => {
     const log: string[] = [];
     const bodies: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,01[\s\S]*[5-8]\.\d00 tokens de entrada/);
+      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,02[\s\S]*[5-8]\.\d00 tokens de entrada/);
       bodies.push(await new Request(input, init).text());
       return new Response(JSON.stringify({
         candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "set_song", args: { bpm: 120 } } }, { functionCall: { name: "mix_part", args: { part_id: "teclado-base", muted: true } } }] }, finishReason: "STOP" }],

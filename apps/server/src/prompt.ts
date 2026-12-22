@@ -1,4 +1,4 @@
-import { hzToMidi, loopBeats, midiToPitch, phraseBars, pitchToMidi, type Capture, type Hit, type Note, type Song } from "@songdev/core";
+import { hzToMidi, loopBeats, midiToPitch, phraseBars, pitchToMidi, timbreOf, type Capture, type Hit, type Note, type Song } from "@songdev/core";
 import type { BrainInput, ToolCall } from "./brain.ts";
 
 /**
@@ -78,6 +78,14 @@ export const PROMPT_EXAMPLES: { situation: string; says: string; calls: ToolCall
     ],
   },
   {
+    situation: "parts: teclado-base (electric_piano), baixo (bass_electric, finger_bass)",
+    says: "troca o teclado por um violão e deixa o baixo mais ácido",
+    calls: [
+      { tool: "set_instrument", args: { part_id: "teclado-base", timbre: "nylon_guitar" } },
+      { tool: "set_instrument", args: { part_id: "baixo", timbre: "acid_bass" } },
+    ],
+  },
+  {
     situation: "teclado-base is selected and its last note is E4, A minor",
     says: "a última nota um pouco mais aguda",
     calls: [{ tool: "edit_notes", args: { part_id: "teclado-base", operation: "shift_note", note_index: -1, semitones: 1 } }],
@@ -112,7 +120,7 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 4. A new part's id is its name in lowercase, without accents, with hyphens ("Teclado Base" -> "teclado-base"), plus "-2" if that id exists. Use it to change a part you are adding in the same response.
 5. When you call functions, write no text. The app describes the changes. Reply with text only when the person asks something that changes nothing ("em que tom está?"): one short sentence in Brazilian Portuguese.
 6. Use ask_user only when a guess would probably be wrong, with one short, friendly question in Brazilian Portuguese: for example, "esse pedaço tá estranho" when you cannot tell which part or what is wrong. If you cannot understand the audio, ask the person to repeat.
-7. There is no lyrics, vocal recording, song sections, audio export or realistic sound rendering yet. If asked, say so in one short sentence.
+7. There is no lyrics, vocal recording, song sections or audio export yet. If asked, say so in one short sentence.
 
 # What the person sang (most important rule)
 - If <capture> has events and the request is about them ("assim", "desse jeito", "igual eu cantei", "tan tan tan", "tum tá"), use events_from="captured" and omit notes and hits. The app inserts the measured events. Never retype, correct or complete captured notes, not even when you can hear them in the audio.
@@ -127,6 +135,7 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 # Musical slang in Brazilian Portuguese
 Instruments
 - teclado, tecladinho, Rhodes = electric_piano; piano = piano; órgão, sanfona = organ; violão, guitarra, cavaquinho, harpa = pluck; pad, cama, colchão, atmosfera = synth_pad; cordas, violino = strings; sintetizador, lead, flauta, melodia = synth_lead; baixo, contrabaixo = bass_electric; baixo sintetizado, sub, 808, or "som de sintetizador" on a bass part = bass_synth; bateria, batida, beat, percussão = drum_kit.
+- Each instrument has several timbres, listed in add_part. When the words point to one ("violão de aço", "bateria 808", "um baixo mais ácido", "teclado de igreja"), send it, even if it belongs to another instrument. "outro timbre", "muda o som do X" with no sound named = set_instrument with a timbre of the same instrument that clearly differs from the current one.
 - "baixo" is the bass in "o baixo", "um baixo"; it means quieter in "mais baixo", "deixa baixo". "o baixo mais baixo" = lower the volume of the bass.
 Playing
 - dedilhado, dedilhando, arpejo = arpeggio (subindo = arpeggio_up, descendo = arpeggio_down); "um dedilhado" with no instrument named = pluck. base = the harmonic backing (chords or arpeggio), not the lead. levada, batida, groove = the rhythm pattern. virada = a drum fill at the end of the loop. acorde cheio, bloco = block_chords. bumbo = kick, caixa = snare, chimbal, prato = hi-hat, palma = clap.
@@ -144,7 +153,7 @@ Pitch, key and tempo
 - Dó=C, Ré=D, Mi=E, Fá=F, Sol=G, Lá=A, Si=B; sustenido=#, bemol=b. Keys are written with sharps: Si bemol = A#, Mi bemol = D#.
 - acelera, mais rápido = bpm up; mais devagar, mais lento = bpm down: "um pouco" = 5%, no amount = 10%, "muito" = 20%. Round to a whole number, within 50 to 220.
 - "para" or "pausa" alone = transport pause; toca, solta = play; do começo = restart.
-- desfaz, volta como estava, não era isso = history undo. refaz alone = redo; "refaz o baixo" = replace_part_events. "com som de X", "troca por X" on an existing part = set_instrument.
+- desfaz, volta como estava, não era isso = history undo. refaz alone = redo; "refaz o baixo" = replace_part_events. "com som de X", "troca por X" on an existing part = set_instrument, with the timbre that fits X.
 
 # Writing parts yourself
 Only when nothing was sung for the part. Use events_from="written" and write music a good player would play:
@@ -197,7 +206,7 @@ function describeSong(song: Song): unknown {
     loop_beats: loopBeats(song),
     ...(harmony.length > 0 && { pitches_by_bar: pitchesByBar(harmony, song.loopBars) }),
     parts: song.parts.map((p) => ({
-      id: p.id, name: p.name, instrument: p.instrument, source: p.source, volume_db: trim(p.volumeDb),
+      id: p.id, name: p.name, instrument: p.instrument, timbre: timbreOf(p), source: p.source, volume_db: trim(p.volumeDb),
       repeat_bars: p.repeatBars, muted: p.muted, solo: p.solo, darkness: trim(p.darkness), reverb: trim(p.reverb), echo: trim(p.echo),
       ...(p.hits.length > 0 ? { hits: listHits(p.hits) } : { notes: listNotes(p.notes) }),
     })),

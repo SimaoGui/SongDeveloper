@@ -17,7 +17,8 @@ const mix = (part_id: string, args: object) => ({ tool: "mix_part", args: { part
 const edit = (part_id: string, args: object) => ({ tool: "edit_notes", args: { part_id, ...args } });
 const song = (args: object) => ({ tool: "set_song", args });
 const undo = { tool: "history", args: { action: "undo" } };
-const adds = (name: string, instrument: string) => ({ tool: "add_part", args: { name, instrument, events_from: "written" } });
+const adds = (name: string, instrument: string, timbre?: string) => ({ tool: "add_part", args: { name, instrument, events_from: "written", ...(timbre && { timbre }) } });
+const sound = (part_id: string, instrument: string, timbre: string) => ({ tool: "set_instrument", args: { part_id, instrument, timbre } });
 
 describe("frases em português, com teclado, baixo e bateria na música", () => {
   it.each<[string, object[]]>([
@@ -89,6 +90,63 @@ describe("frases em português, com teclado, baixo e bateria na música", () => 
     expect(calls).toHaveLength(expected.length);
     expect(calls).toMatchObject(expected);
     for (const { tool, args } of calls) expect(parseCommand(tool, args)).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, object[]]>([
+    ["quero um piano de bar", [adds("piano", "piano", "bar_piano")]],
+    ["põe um violino", [adds("violino", "strings", "violin")]],
+    ["coloca um coro bem baixinho", [adds("coro", "synth_pad", "choir"), mix("coro", { volume_change_db: -9 })]],
+    ["quero um baixo ácido", [adds("baixo 2", "bass_synth", "acid_bass")]],
+    ["uma guitarra com distorção e um violão de aço", [adds("guitarra", "pluck", "distortion_guitar"), adds("violão", "pluck", "steel_guitar")]],
+    ["um pad escuro", [adds("pad", "synth_pad", "dark_pad")]],
+    ["um piano elétrico dos anos oitenta", [adds("teclado 2", "electric_piano", "ep_80s")]],
+    ["quero um piano elétrico de cauda", [adds("piano", "piano", "electric_grand")]],
+    ["uma sanfona", [adds("sanfona", "organ", "accordion")]],
+    ["uma bateria 808", [adds("bateria 2", "drum_kit", "kit_808")]],
+    ["quero um 808", [adds("baixo sintetizado", "bass_synth", "sub_bass")]],
+    ["troca o teclado por violão", [sound("teclado-base", "pluck", "nylon_guitar")]],
+    ["troca o teclado por um violão de aço", [sound("teclado-base", "pluck", "steel_guitar")]],
+    ["muda o som do teclado para um órgão de igreja", [sound("teclado-base", "organ", "church_organ")]],
+    ["bateria 808", [sound("bateria", "drum_kit", "kit_808")]],
+    ["muda a bateria para 808", [sound("bateria", "drum_kit", "kit_808")]],
+    ["coloca a bateria acústica", [sound("bateria", "drum_kit", "acoustic_kit")]],
+    ["deixa o baixo mais ácido", [sound("baixo", "bass_synth", "acid_bass")]],
+    ["o baixo com palheta", [sound("baixo", "bass_electric", "pick_bass")]],
+    ["muda o baixo para slap e abaixa a bateria", [sound("baixo", "bass_electric", "slap_bass"), mix("bateria", { volume_change_db: -5 })]],
+    ["outro timbre no baixo", [sound("baixo", "bass_electric", "pick_bass")]],
+    ["quero outro som no baixo", [sound("baixo", "bass_electric", "pick_bass")]],
+    ["muda para o próximo timbre do baixo", [sound("baixo", "bass_electric", "pick_bass")]],
+    ["som de 808 na bateria", [sound("bateria", "drum_kit", "kit_808")]],
+    ["quero violinos em pizzicato", [adds("violinos", "strings", "pizzicato")]],
+    ["muda o som do teclado", [sound("teclado-base", "electric_piano", "ep_80s")]],
+    ["troca o timbre da bateria", [sound("bateria", "drum_kit", "kit_808")]],
+  ])("timbre: %s", async (text, expected) => {
+    for (const spoken of [text, text.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase()]) {
+      const { calls } = await decide(spoken);
+      expect(calls).toHaveLength(expected.length);
+      expect(calls).toMatchObject(expected);
+      for (const { tool, args } of calls) expect(parseCommand(tool, args)).toMatchObject({ ok: true });
+    }
+  });
+
+  it("o próximo timbre dá a volta e não troca de instrumento", async () => {
+    let current = band;
+    const heard = new Set<string>();
+    for (let i = 0; i < 7; i++) {
+      current = songWith((await decide("outro timbre no baixo", current)).calls, current);
+      heard.add(current.parts[1]!.timbre!);
+    }
+    expect(heard.size).toBe(6);
+    expect(current.parts[1]).toMatchObject({ instrument: "bass_electric", timbre: "pick_bass" });
+  });
+
+  it("um pedido sem instrumento muda o timbre da parte escolhida", async () => {
+    const selected = { context: { ...context, selectedPartId: "baixo" } };
+    expect((await decide("outro timbre", band, selected)).calls).toMatchObject([sound("baixo", "bass_electric", "pick_bass")]);
+    expect((await decide("deixa mais ácido", band, selected)).calls).toMatchObject([sound("baixo", "bass_synth", "acid_bass")]);
+    expect((await decide("outro timbre"))).toMatchObject({ calls: [], text: expect.stringMatching(/Em qual parte/) });
+    expect((await decide("gostei do baixo ácido"))).toMatchObject({ calls: [], text: expect.stringMatching(/Sem a chave/) });
+    expect((await decide("deixa o órgão mais de igreja"))).toMatchObject({ calls: [] });
   });
 
   it("explica o que não dá para fazer, sem inventar", async () => {
