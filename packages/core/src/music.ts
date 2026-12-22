@@ -54,9 +54,14 @@ export function isInKey(midi: number, key: Key): boolean {
   return STEPS[key.mode].includes(degree);
 }
 
+/** Até onde uma sensível cantada em tom menor (o Sol♯ de Lá menor) é intencional, em semitons. */
+const LEADING_TONE_REACH = 0.3;
+
 /** Leva uma altura (pode ser fracionária) para a nota mais próxima do tom. */
 export function snapToKey(midi: number, key: Key): number {
   const center = Math.round(midi);
+  const isLeadingTone = key.mode === "minor" && (center - TONICS.indexOf(key.tonic) + 13) % 12 === 0;
+  if (isLeadingTone && Math.abs(midi - center) <= LEADING_TONE_REACH) return center;
   let best = center;
   let bestDistance = Infinity;
   for (let candidate = center - 2; candidate <= center + 2; candidate++) {

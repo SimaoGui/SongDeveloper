@@ -42,6 +42,9 @@ describe("notas", () => {
     expect(snapToKey(61.4, key)).toBe(62);
     expect(snapToKey(60.6, key)).toBe(60);
     expect(snapToKey(57, key)).toBe(57);
+    expect(snapToKey(56.1, key), "Sol sustenido em Lá menor, bem cantado").toBe(56);
+    expect(snapToKey(56.4, key), "entre Sol sustenido e Lá").toBe(57);
+    expect(snapToKey(56, { tonic: "C", mode: "major" })).not.toBe(56);
   });
   it("ajusta à grade com força regulável", () => {
     expect(quantizeBeat(1.1, 0.5)).toBe(1);
