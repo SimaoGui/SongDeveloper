@@ -3,7 +3,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
 import { formatHz, noteName } from "../mic/pitch-text.ts";
 import { useStudio } from "../state/studio.ts";
-import { deletePicked, extendLoop, listenTo, pickNote, playAs, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
+import { deletePicked, extendLoop, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
 import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
 import { useFocusHandoff } from "../ui/hooks.ts";
@@ -12,7 +12,7 @@ import { bars, capital, count, DRUM_LABELS, shortKey } from "../ui/instruments.t
 import { NoteBar } from "./NoteBar.tsx";
 import { NotePicker, type NoteActions } from "./NotePicker.tsx";
 import { StaffLines, StaffNames, VoiceTrace } from "./Staff.tsx";
-import { across, drumStaff, pitchStaff, rangeOf, voicePath } from "./staff.ts";
+import { across, APART, drumStaff, pitchStaff, rangeWith, voicePath } from "./staff.ts";
 
 const actions: NoteActions = { pick: pickNote, shift: shiftPicked, swap: setPicked, remove: deletePicked };
 const HELP: Record<Help, { name: string; tip: string }> = {
@@ -34,7 +34,7 @@ export function Review({ take }: { take: SungTake }) {
   const section = useRef<HTMLElement>(null);
   useFocusHandoff(section);
   const { capture, fit, marks, heard } = take;
-  const beat = heard.mode === "batida", busy = thinking || step !== "idle";
+  const beat = heard.mode === "batida", other = beat ? "melodia" : "batida", busy = thinking || step !== "idle";
   const note = picked === null ? undefined : capture.notes[picked], mark = picked === null ? undefined : marks[picked];
 
   return (
@@ -56,14 +56,14 @@ export function Review({ take }: { take: SungTake }) {
       </div>
       <div className="ajustes-canto">
         {beat ? <><div><Timing fit={fit} busy={busy} /></div><div /></> : <><Helping fit={fit} busy={busy} /><Versions take={take} busy={busy} /></>}
-        {request ? <div /> : (
-          <div>
-            <h3 id="tocar-com">Tocar com</h3>
+        <div>
+          <div className="titulo-e-mais"><h3 id="tocar-com">{request ? "Para o pedido" : "Tocar com"}</h3><Button className="mais" off={busy} onClick={() => void remeasure(other)}>Ouvir como {other}</Button></div>
+          {request ? <p>{request.text ? `“${request.text}”` : "O que você falou no microfone."}</p> : (
             <div className="fichas" role="group" aria-labelledby="tocar-com">
               {(beat ? ["drum_kit" as const] : TONES).map((id) => <Button key={id} off={busy} aria-pressed={take.playAs === id} onClick={() => playAs(id)}>{capital(INSTRUMENT_LABELS[id])}</Button>)}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </section>
   );
@@ -109,11 +109,11 @@ const midiOf = (note: Note): number => pitchToMidi(note.pitch)!;
 
 function MelodyStaff({ take: { capture, fit, marks }, picked }: { take: SungTake; picked: number | null }) {
   const { notes, voice = [] } = capture, beats = fit.loopBeats;
-  const { rows, row, at } = pitchStaff(rangeOf([...notes.map(midiOf), ...voice.flatMap((piece) => piece.map(([, midi]) => midi))], 2, 18), fit.key);
+  const { rows, row, at } = pitchStaff(rangeWith(notes.map(midiOf), voice.flatMap((piece) => piece.map(([, midi]) => midi))), fit.key);
   const look = (note: Note, i: number) => {
     const { changed, doubtful, sung } = marks[i]!;
     return {
-      style: { left: across(note.startBeat, beats), width: across(note.beats, beats), top: `${at(midiOf(note))}%` },
+      style: { left: across(note.startBeat, beats), width: across(note.beats * APART, beats), top: `${at(midiOf(note))}%` },
       data: { "data-mudou": changed ? "sim" : undefined, "data-duvida": doubtful ? "sim" : undefined } as const,
       label: [changed && `você cantou ${noteLabel(sung)}`, doubtful && "em dúvida"].filter(Boolean).join(", "),
       inside: <span className="bloco-nome">{noteName(note.pitch)}{doubtful && "?"}</span>,

@@ -21,7 +21,6 @@ body { margin: 0; }
 .sd .onda.nivel i { animation: none; transform: scaleY(calc(0.18 + min(0.82, var(--nivel, 0) * var(--peso, 1)))); transition: transform 0.06s linear; }
 .onda.nivel i:is(:nth-child(1), :nth-child(5)) { --peso: 0.5; } .onda.nivel i:nth-child(2) { --peso: 1.1; } .onda.nivel i:nth-child(3) { --peso: 1.4; } .onda.nivel i:nth-child(4) { --peso: 0.85; }
 .ultima > span:not(.onda) { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.lado.antes { flex-wrap: wrap; }
 .comando .aviso + .aviso { margin-top: -4px; }
 
 /* ---------- Conferência ---------- */
@@ -40,6 +39,9 @@ body { margin: 0; }
 .sd .chave.curta i::after { width: 12px; height: 12px; }
 .sd .chave.curta[aria-checked="true"] i::after { transform: translateX(12px); }
 .tempo:not(:empty) { margin-top: 20px; }
+
+/* Em telas de computador mais estreitas, "cantou" bateria na nota do lado. */
+@container sd (max-width: 1279.98px) { .cantou .palavra { display: none; } }
 
 /* ---------- Painéis ---------- */
 .sd .seg.inteiro { display: flex; }
@@ -63,9 +65,6 @@ body { margin: 0; }
 .gravar-dica .onda { margin-left: 12px; vertical-align: middle; }
 .gravar-atual .aviso { margin: 0 auto; }
 .sd .gravar-atual .chave { width: auto; gap: 12px; margin-left: 8px; font-size: 14px; }
+.gravar-grupo h3 { font-weight: 400; padding-left: 6px; }
+.gravar-grupo h3 span { margin-left: 12px; }
 .gravar-topo { display: flex; align-items: center; gap: 12px; }
-
-@container sd (max-width: 759.98px) {
-  .lado.antes { gap: 0 4px; }
-  .sd .lado.antes .bt { padding: 0 6px !important; }
-}

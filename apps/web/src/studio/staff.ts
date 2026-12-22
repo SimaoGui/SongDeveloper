@@ -13,6 +13,13 @@ export function rangeOf(midis: readonly number[], margin: number, least: number)
   while (high - low + 1 < least) { high++; if (high - low + 1 < least) low--; }
   return { low, high };
 }
+/** As notas com folga e a linha da voz inteira, que pode passar um pouco delas. */
+export function rangeWith(notes: readonly number[], voice: readonly number[]): Range {
+  const { low, high } = voice.length === 0 ? rangeOf(notes, 2, 0) : wider(rangeOf(notes, 2, 0), rangeOf(voice, 1, 0));
+  return rangeOf([low, high], 0, 18);
+}
+/** Quanto da duração cada nota ocupa no desenho: o que falta separa uma da outra. */
+export const APART = 0.95;
 export const wider = (a: Range, b: Range): Range => ({ low: Math.min(a.low, b.low), high: Math.max(a.high, b.high) });
 
 const NATURALS: Key = { tonic: "C", mode: "major" };

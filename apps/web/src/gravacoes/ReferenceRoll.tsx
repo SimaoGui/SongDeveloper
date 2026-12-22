@@ -11,13 +11,11 @@ export function ReferenceRoll({ sample, moving }: { sample: Guided; moving: bool
   if (sample.kind === "melodia") {
     const midis = sample.notes.map((n) => pitchToMidi(n.pitch)!);
     const { rows, row, at } = pitchStaff(rangeOf(midis, 1, 13), null);
-    // Aqui só importam as notas que se vai cantar.
-    const used = rows.filter((r) => midis.includes(r.midi!));
     return (
       <div className="pauta">
-        <StaffNames rows={used} />
+        <StaffNames rows={rows} />
         <div className="grade" role="img" aria-label={`Notas: ${sample.notes.map((n) => noteLabel(n.pitch)).join(", ")}`} style={{ ...grid, "--sem": `${row}%` }}>
-          <StaffLines rows={used} />
+          <StaffLines rows={rows} />
           {sample.notes.map((n, i) => <i key={i} className="bloco" style={{ left: across(n.startBeat, beats), width: across(n.beats * 0.95, beats), top: `${at(midis[i]!)}%` }}><span className="bloco-nome">{noteName(n.pitch)}</span></i>)}
           {needle}
         </div>

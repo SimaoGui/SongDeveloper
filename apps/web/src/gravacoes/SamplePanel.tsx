@@ -24,8 +24,8 @@ export function SamplePanel({ sample, again }: { sample: Sample; again: boolean 
   const listenFirst = guided && !again && !heard.has(sample.id);
   const recordingNow = step === "opening" || step === "counting" || step === "recording";
 
-  // Quem usa o teclado segue com Enter, sem procurar o próximo botão.
-  useEffect(() => { main.current?.focus({ preventScroll: true }); }, [step]);
+  // Quem usa o teclado segue com Enter, sem procurar o próximo botão. Ao abrir a página, o foco fica onde está.
+  useEffect(() => { if (navigator.userActivation.hasBeenActive) main.current?.focus({ preventScroll: true }); }, [step]);
 
   useFrame(() => {
     const beat = guideEngine()?.position()?.beat ?? 0;
@@ -60,15 +60,19 @@ export function SamplePanel({ sample, again }: { sample: Sample; again: boolean 
   );
 
   function hint(): string {
-    const sing = sample.kind === "batida" ? "Faça a batida com a boca." : "Cante com “da” ou “ta”, uma sílaba por nota.";
+    const beat = sample.kind === "batida";
     switch (step) {
       case "opening": return "Abrindo o microfone";
-      case "counting": return sample.kind === "batida" ? "Comece a batida depois do 1" : "Comece a cantar depois do 1";
+      case "counting": return beat ? "Comece a batida depois do 1" : "Comece a cantar depois do 1";
       case "recording": return guided ? "Gravando. Siga a linha." : "Gravando";
       case "listening": return "Ouça a referência.";
       case "saving": return "Salvando";
       case "review": return "Ouça como ficou. Se errou, grave de novo.";
-      default: return guided ? `${listenFirst ? "Primeiro ouça" : "Agora grave"}. ${sing}` : "Grave quando quiser.";
+      default: 
+        if (!guided) return "Grave quando quiser.";
+        return listenFirst
+          ? `Primeiro ouça. Depois ${beat ? "faça igual, com a boca" : "cante igual, com “da” ou “ta”"}.`
+          : `Agora grave. ${beat ? "Faça a batida com a boca" : "Cante com “da” ou “ta”, uma sílaba por nota"}.`;
     }
   }
 

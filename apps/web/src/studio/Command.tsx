@@ -6,7 +6,7 @@ import { togglePanel } from "../state/panel.ts";
 import { ask, cancelRequest } from "../state/request.ts";
 import { useSettings } from "../state/settings.ts";
 import { dismissNotice, useStudio } from "../state/studio.ts";
-import { discardTake, placeTake, remeasure } from "../state/take.ts";
+import { discardTake, placeTake } from "../state/take.ts";
 import { cancelVoice, finishSinging, finishTalking, startSinging } from "../state/voice.ts";
 import { useVoice } from "../state/voice-state.ts";
 import type { View } from "../state/view.ts";
@@ -162,13 +162,11 @@ function ReviewDock() {
   const { take, step, request } = useVoice();
   const busy = useStudio((s) => s.thinking) || step !== "idle";
   if (!take) return null;
-  const other = take.heard.mode === "melodia" ? "batida" : "melodia";
   return (
     <Dock>
       <div className="lado antes">
         <Button className="bt" off={busy} onClick={once(() => discardTake())}>Descartar</Button>
         <Button className="bt" off={busy} onClick={once(() => void startSinging())}>Cantar de novo</Button>
-        <Button className="bt" off={busy} onClick={once(() => void remeasure(other))}>Ouvir como {other}</Button>
       </div>
       <div className="vozes">
         <Button data-principal className="grande preto" off={busy} onClick={once(() => void (request ? ask(request) : placeTake()))}>
