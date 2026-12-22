@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run build -w @songdev/web",
+    "timbres": "tsx tools/timbres/src/build.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build"

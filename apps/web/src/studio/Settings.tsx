@@ -1,21 +1,11 @@
 import { useState, type RefObject } from "react";
 import { LATENCY_RANGE, useSettings } from "../state/settings.ts";
 import { measureLatency } from "../state/calibrate.ts";
-import { setSampledSounds } from "../state/samples.ts";
-import { useStudio, type SamplesState } from "../state/studio.ts";
 import { errorText } from "../api/client.ts";
 import { Icon } from "../ui/icons.tsx";
 import { NumberField } from "../ui/NumberField.tsx";
 
-const SAMPLES_TEXT: Record<SamplesState, string> = {
-  off: "Troca piano, teclado, cordas e baixos por gravações de instrumentos reais, baixadas da internet.",
-  loading: "Baixando os sons. Enquanto isso, tocam os sintetizadores.",
-  on: "Tocando com gravações de instrumentos reais.",
-  failed: "Não carregou. A música continua com os sintetizadores.",
-};
-
 export function Settings({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
-  const samples = useStudio((s) => s.samples);
   const latencyMs = useSettings((s) => s.latencyMs);
   const setLatency = (value: number) => useSettings.setState({ latencyMs: Math.min(LATENCY_RANGE.max, Math.max(LATENCY_RANGE.min, Math.round(value))) });
   const [test, setTest] = useState<{ running: boolean; text: string | null }>({ running: false, text: null });
@@ -36,10 +26,6 @@ export function Settings({ ref }: { ref: RefObject<HTMLDialogElement | null> }) 
           <h2 id="ajustes-titulo">Ajustes</h2>
           <button type="button" className="botao" onClick={() => ref.current?.close()} aria-label="Fechar"><Icon name="close" /></button>
         </header>
-        <label className="chave">
-          <input type="checkbox" role="switch" checked={samples === "on" || samples === "loading"} onChange={(e) => void setSampledSounds(e.target.checked)} />
-          <span><strong>Sons gravados</strong><small role="status">{SAMPLES_TEXT[samples]}</small></span>
-        </label>
         <div className="atraso">
           <label htmlFor="atraso-ms"><strong>Ajuste de atraso</strong></label>
           <span className="campo">
@@ -50,6 +36,10 @@ export function Settings({ ref }: { ref: RefObject<HTMLDialogElement | null> }) 
           <button type="button" className="botao com-texto" disabled={test.running} onClick={() => void measure()}>Medir sozinho</button>
           <small role="status">{test.text ?? "Tire o fone e deixe o som sair pelas caixas: o microfone ouve quatro cliques."}</small>
         </div>
+        <small className="creditos">
+          Instrumentos gravados: <a href={`${import.meta.env.BASE_URL}timbres/CREDITOS.txt`} target="_blank" rel="noreferrer">FluidR3 GM</a>, de Frank Wen,
+          em MP3 por Benjamin Gleitzman. Licença <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noreferrer">CC BY 3.0</a>, com adaptações.
+        </small>
       </div>
     </dialog>
   );

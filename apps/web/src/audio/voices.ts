@@ -1,242 +1,198 @@
-import { midiToHz, type DrumId, type InstrumentId } from "@songdev/core";
+import { midiToHz, timbreOf, TIMBRES, type DrumId, type InstrumentId, type Part, type Song, type TimbreId } from "@songdev/core";
+import { Builder, loudness, type NoteOn, type Voice } from "./builder.ts";
+import { isKit, type KitId } from "./kits.ts";
+import { rateFor } from "./pack.ts";
+import { recordedNote } from "./recordings.ts";
+import {
+  acidBass, brightLead, chipLead, classicBass, classicLead, crystalPad, darkPad, fatBass, metallicLead, movingPad, organ, softLead, subBass, synthStrings, warmPad,
+  type Play,
+} from "./synths.ts";
+import { loopContent } from "./timeline.ts";
 import { soundBuffer, type Sound, type ToneId } from "./tones.ts";
 
-export interface NoteOn { midi: number; velocity: number; time: number; seconds: number }
+type NoteTimbre = Exclude<TimbreId, KitId>;
+interface NoteVoice { play: Play; /** Som calculado que a nota usa. */ tone?: ToneId; /** Arquivo de gravações que a nota usa. */ pack?: TimbreId }
 
-export interface Voice {
-  readonly start: number;
-  readonly end: number;
-  readonly drum?: DrumId;
-  /** Corta a voz a partir de `at`, sem estalo. Serve também para notas agendadas que ainda não soaram. */
-  kill(at: number): void;
-}
-
-/** Equilíbrio medido no navegador: cada instrumento soa parecido no mesmo volume. */
-const TRIM: Record<InstrumentId, number> = {
-  piano: 0.72, electric_piano: 0.27, organ: 0.22, pluck: 0.8, synth_lead: 0.15, synth_pad: 0.105, strings: 0.12,
-  bass_synth: 0.19, bass_electric: 0.5, drum_kit: 0.86,
-};
-const DRUM_LEVEL: Record<DrumId, number> = { kick: 1, snare: 0.74, hihat_closed: 0.46, hihat_open: 0.38, clap: 0.75, tom: 0.8 };
-
-const loudness = (velocity: number) => velocity ** 1.5;
-
-/** Junta as fontes de uma nota sob um único portão, que é o que permite calar a nota a qualquer momento. */
-class Builder {
-  readonly gate: GainNode;
-  readonly #sources: AudioScheduledSourceNode[] = [];
-  constructor(readonly ctx: BaseAudioContext, out: AudioNode, readonly start: number) {
-    this.gate = ctx.createGain();
-    this.gate.connect(out);
-  }
-
-  run(source: AudioScheduledSourceNode, end: number): void {
-    source.start(this.start);
-    source.stop(end);
-    this.#sources.push(source);
-  }
-
-  osc(type: OscillatorType | PeriodicWave, hz: number, end: number, detune = 0): OscillatorNode {
-    const osc = this.ctx.createOscillator();
-    if (type instanceof PeriodicWave) osc.setPeriodicWave(type); else osc.type = type;
-    osc.frequency.value = hz;
-    osc.detune.value = detune;
-    this.run(osc, end);
-    return osc;
-  }
-
-  gain(value: number): GainNode {
-    const g = this.ctx.createGain();
-    g.gain.value = value;
-    return g;
-  }
-
-  filter(type: BiquadFilterType, hz: number, q = 0.7): BiquadFilterNode {
-    const f = this.ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = Math.min(hz, this.ctx.sampleRate * 0.45);
-    f.Q.value = q;
-    return f;
-  }
-
-  finish(end: number, drum?: DrumId): Voice {
-    const { gate, start } = this;
-    const sources = this.#sources;
-    const last = sources[0];
-    if (last) last.onended = () => gate.disconnect();
-    return {
-      start, end, ...(drum ? { drum } : {}),
-      kill: (at) => {
-        gate.gain.setTargetAtTime(0, at, 0.006);
-        for (const source of sources) source.stop(at + 0.05);
-      },
-    };
-  }
-}
-
-interface Envelope { attack: number; decay: number; sustain: number; release: number }
-
-/** Ataque linear, queda e sustentação; a soltura parte do valor em que a nota estiver. */
-function shape(param: AudioParam, n: NoteOn, peak: number, e: Envelope): number {
-  const attack = Math.min(e.attack, n.seconds);
-  const release = n.time + n.seconds;
-  param.setValueAtTime(0, n.time);
-  param.linearRampToValueAtTime(peak * (attack / e.attack), n.time + attack);
-  if (n.seconds > e.attack) param.setTargetAtTime(peak * e.sustain, n.time + attack, e.decay);
-  param.setTargetAtTime(0, release, e.release);
-  return release + e.release * 7;
-}
+/** Quanto mais fraca a nota, menos agudos: é o que o martelo e a unha fazem. */
+const touch = (b: Builder, n: NoteOn) => b.filter("lowpass", 900 + midiToHz(n.midi) * 2 + 11_000 * n.velocity ** 2.2, 0.5);
 
 /** Cordas percutidas e dedilhadas: o som pronto decai sozinho, e o abafador entra quando a nota acaba. */
-function struck(tone: ToneId, damper: number): (b: Builder, n: NoteOn, trim: number) => Voice {
-  return (b, n, trim) => {
+const computed = (tone: ToneId, level: number, damper: number): NoteVoice => ({
+  tone,
+  play: (b, n) => {
     const source = b.ctx.createBufferSource();
     source.buffer = soundBuffer({ tone, midi: n.midi, rate: b.ctx.sampleRate });
     const end = Math.min(n.time + source.buffer.duration, n.time + n.seconds + damper * 7);
-    const amp = b.gain(trim * loudness(n.velocity));
+    const amp = b.gain(level * loudness(n.velocity));
     amp.gain.setTargetAtTime(0, n.time + n.seconds, damper);
-    const tilt = b.filter("lowpass", 900 + midiToHz(n.midi) * 2 + 11_000 * n.velocity ** 2.2, 0.5);
-    source.connect(tilt).connect(amp).connect(b.gate);
+    source.connect(touch(b, n)).connect(amp).connect(b.gate);
     b.run(source, end);
     return b.finish(end);
-  };
+  },
+});
+
+interface RecordedOptions {
+  level: number;
+  /** Quanto o som leva para sumir depois da nota, em constante de tempo. */
+  release: number;
+  /** De qual timbre é o arquivo, quando não é do próprio. */
+  from?: TimbreId;
+  /** Equalização, em dB. */
+  eq?: [type: BiquadFilterType, hz: number, gain: number][];
+  /** Duas cópias afastadas em centésimos, como um piano com as cordas fora de afinação. */
+  spread?: number;
+  /** Arcadas curtas e rápidas, por segundo. */
+  tremolo?: number;
 }
 
-function vibrato(b: Builder, targets: OscillatorNode[], n: NoteOn, end: number, hz: number, cents: number, delay: number): void {
-  if (n.seconds < delay) return;
-  const lfo = b.osc("sine", hz, end);
-  const depth = b.gain(0);
-  depth.gain.setValueAtTime(0, n.time + delay);
-  depth.gain.linearRampToValueAtTime(cents, n.time + delay + 0.35);
-  lfo.connect(depth);
-  for (const osc of targets) depth.connect(osc.detune);
-}
+const recorded = (timbre: NoteTimbre, { level, release, from = timbre, eq = [], spread, tremolo }: RecordedOptions): NoteVoice => ({
+  pack: from,
+  play: (b, n) => {
+    const found = recordedNote(from, n.midi, b.ctx.sampleRate);
+    // Ainda carregando, ou sem o arquivo: a nota não falta, sai no sintetizador.
+    if (!found) return VOICES[FALLBACK[TIMBRES[timbre].instrument]!].play(b, n);
+    const { buffer, loop, held, recording } = found;
+    const rate = rateFor(recording, n.midi);
+    const off = n.time + n.seconds;
+    const amp = b.gain(level * recording.gain * loudness(n.velocity));
+    // O trecho repetido fica parado no volume em que começou; daqui em diante a queda natural é feita à mão.
+    if (loop && !held && loop.start / rate < n.seconds) amp.gain.setTargetAtTime(0, n.time + loop.start / rate, 1 / Math.max(0.05, recording.slope * rate));
+    amp.gain.setTargetAtTime(0, off, release);
+    const end = loop ? off + release * 7 : Math.min(n.time + buffer.duration / rate, off + release * 7);
 
-/** Registros do órgão sobre a oitava de baixo: 16', 8', 5⅓', 4', 2⅔', 2', 1⅓'. */
-const drawbars = new WeakMap<BaseAudioContext, PeriodicWave>();
-function organWave(ctx: BaseAudioContext): PeriodicWave {
-  let wave = drawbars.get(ctx);
-  if (!wave) {
-    const imag = new Float32Array(17);
-    for (const [harmonic, level] of [[1, 0.55], [2, 1], [3, 0.42], [4, 0.62], [6, 0.3], [8, 0.26], [12, 0.12], [16, 0.08]] as const) imag[harmonic] = level;
-    wave = ctx.createPeriodicWave(new Float32Array(17), imag);
-    drawbars.set(ctx, wave);
-  }
-  return wave;
-}
-
-function organ(b: Builder, n: NoteOn, trim: number): Voice {
-  const amp = b.gain(0);
-  const end = shape(amp.gain, n, trim * (0.55 + 0.45 * n.velocity), { attack: 0.006, decay: 0.05, sustain: 0.88, release: 0.03 });
-  const osc = b.osc(organWave(b.ctx), midiToHz(n.midi) / 2, end);
-  // Caixa giratória: um pouco de altura e de volume balançando juntos.
-  const rotor = b.osc("sine", 5.9, end);
-  const pitch = b.gain(5);
-  const level = b.gain(trim * 0.09);
-  rotor.connect(pitch).connect(osc.detune);
-  rotor.connect(level).connect(amp.gain);
-  // O balanço soma ao volume e não pode sobrar depois da soltura.
-  const lid = b.gain(1);
-  lid.gain.setTargetAtTime(0, n.time + n.seconds, 0.025);
-  osc.connect(b.filter("lowpass", 5200)).connect(amp).connect(lid).connect(b.gate);
-  return b.finish(end);
-}
-
-function lead(b: Builder, n: NoteOn, trim: number): Voice {
-  const hz = midiToHz(n.midi);
-  const amp = b.gain(0);
-  const end = shape(amp.gain, n, trim * loudness(n.velocity) * 1.2, { attack: 0.008, decay: 0.18, sustain: 0.72, release: 0.07 });
-  const filter = b.filter("lowpass", hz * 2, 2.2);
-  const open = Math.min(9000, hz * 5 + 2600 * n.velocity);
-  filter.frequency.setValueAtTime(open, n.time);
-  filter.frequency.setTargetAtTime(Math.min(7000, hz * 3 + 700), n.time + 0.01, 0.16);
-  const oscs = [b.osc("sawtooth", hz, end, -7), b.osc("sawtooth", hz, end, 7), b.osc("square", hz / 2, end)];
-  const sub = b.gain(0.35);
-  oscs[0]!.connect(filter); oscs[1]!.connect(filter); oscs[2]!.connect(sub).connect(filter);
-  vibrato(b, oscs, n, end, 5.4, 14, 0.28);
-  filter.connect(amp).connect(b.gate);
-  return b.finish(end);
-}
-
-/** Pad e cordas: várias serras fora de fase, com ataque lento. */
-function ensemble(o: { detune: number[]; type: OscillatorType; envelope: Envelope; cutoff: (hz: number, v: number) => number; highpass: number; vibrato: number; sweep: number }) {
-  return (b: Builder, n: NoteOn, trim: number): Voice => {
-    const hz = midiToHz(n.midi);
-    const amp = b.gain(0);
-    const end = shape(amp.gain, n, trim * loudness(n.velocity) * 1.25, o.envelope);
-    const filter = b.filter("lowpass", o.cutoff(hz, n.velocity), 0.8);
-    if (o.sweep > 0) {
-      const lfo = b.osc("sine", 0.19 + (n.midi % 5) * 0.03, end);
-      const depth = b.gain(o.sweep);
-      lfo.connect(depth).connect(filter.detune);
+    const chain: AudioNode[] = [
+      ...(held ? [] : [touch(b, n)]),
+      ...eq.map(([type, hz, gain]) => b.filter(type, hz, 0.7, gain)),
+      ...(tremolo ? [bowing(b, tremolo + (n.midi % 3) * 0.4, end)] : []),
+      amp,
+    ];
+    for (const cents of spread ? [-spread, spread] : [0]) {
+      const source = b.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = rate * 2 ** (cents / 1200);
+      if (loop) { source.loop = true; source.loopStart = loop.start; source.loopEnd = loop.end; }
+      source.connect(chain[0]!);
+      b.run(source, end);
     }
-    const oscs = o.detune.map((cents, i) => {
-      const osc = b.osc(o.type, hz, end, cents);
-      const pan = b.ctx.createStereoPanner();
-      pan.pan.value = (i / (o.detune.length - 1) - 0.5) * 1.1;
-      osc.connect(pan).connect(filter);
-      return osc;
-    });
-    if (o.vibrato > 0) vibrato(b, oscs, n, end, 5.1 + (n.midi % 3) * 0.25, o.vibrato, 0.22);
-    filter.connect(b.filter("highpass", o.highpass)).connect(amp).connect(b.gate);
+    chain.reduce((a, node) => a.connect(node));
+    amp.connect(b.gate);
     return b.finish(end);
-  };
-}
-
-const pad = ensemble({
-  type: "sawtooth", detune: [-13, -4, 5, 12], highpass: 120, vibrato: 0, sweep: 500,
-  envelope: { attack: 0.22, decay: 0.6, sustain: 0.85, release: 0.32 }, cutoff: (hz, v) => Math.min(4200, 420 + hz * 1.6 + 700 * v),
-});
-const strings = ensemble({
-  type: "sawtooth", detune: [-9, 0, 8], highpass: 190, vibrato: 11, sweep: 0,
-  envelope: { attack: 0.075, decay: 0.4, sustain: 0.9, release: 0.12 }, cutoff: (hz, v) => Math.min(6500, 1300 + hz * 2 + 2200 * v),
+  },
 });
 
-function synthBass(b: Builder, n: NoteOn, trim: number): Voice {
-  const hz = midiToHz(n.midi);
-  const amp = b.gain(0);
-  const end = shape(amp.gain, n, trim * loudness(n.velocity) * 1.2, { attack: 0.004, decay: 0.25, sustain: 0.7, release: 0.035 });
-  const one = b.filter("lowpass", hz * 2, 1.1);
-  const two = b.filter("lowpass", hz * 2, 2.4);
-  for (const filter of [one, two]) {
-    filter.frequency.setValueAtTime(Math.min(4200, hz * 4 + 1900 * n.velocity), n.time);
-    filter.frequency.setTargetAtTime(hz * 2.2 + 130, n.time + 0.005, 0.11);
-  }
-  const saw = b.osc("sawtooth", hz, end, -3);
-  const square = b.osc("square", hz, end, 4);
-  const sub = b.osc("sine", hz, end);
-  const mix = b.gain(0.45);
-  const low = b.gain(0.75);
-  saw.connect(one); square.connect(mix).connect(one);
-  one.connect(two).connect(amp);
-  sub.connect(low).connect(amp);
-  amp.connect(b.gate);
-  return b.finish(end);
+function bowing(b: Builder, hz: number, end: number): GainNode {
+  const swing = b.gain(0.62);
+  b.osc("triangle", hz, end).connect(b.gain(0.38)).connect(swing.gain);
+  return swing;
 }
 
-const NOTE_VOICES: Record<Exclude<InstrumentId, "drum_kit">, (b: Builder, n: NoteOn, trim: number) => Voice> = {
-  piano: struck("piano", 0.09), electric_piano: struck("electric_piano", 0.07), organ, pluck: struck("pluck", 0.16),
-  synth_lead: lead, synth_pad: pad, strings, bass_synth: synthBass, bass_electric: struck("bass_electric", 0.045),
+/** O sintetizador que segura as notas enquanto a gravação não chega. */
+const FALLBACK: Partial<Record<InstrumentId, NoteTimbre>> = {
+  piano: "synth_piano", electric_piano: "synth_keys", organ: "synth_organ", pluck: "synth_pluck", synth_pad: "warm_pad", strings: "synth_strings", bass_electric: "synth_electric_bass",
 };
 
-export function playNote(ctx: BaseAudioContext, out: AudioNode, instrument: Exclude<InstrumentId, "drum_kit">, n: NoteOn): Voice {
-  return NOTE_VOICES[instrument](new Builder(ctx, out, n.time), n, TRIM[instrument]);
+/** Os números de volume foram medidos no navegador: todo timbre soa parecido no mesmo volume. */
+const VOICES: Record<NoteTimbre, NoteVoice> = {
+  grand_piano: recorded("grand_piano", { level: 1.87, release: 0.09 }),
+  bright_piano: recorded("bright_piano", { level: 1.35, release: 0.08, from: "grand_piano", eq: [["lowshelf", 250, -5], ["highshelf", 2200, 9]] }),
+  bar_piano: recorded("bar_piano", { level: 0.9, release: 0.07, from: "grand_piano", spread: 9, eq: [["lowshelf", 300, -8], ["peaking", 1100, 7], ["highshelf", 4500, -5]] }),
+  electric_grand: recorded("electric_grand", { level: 1.97, release: 0.08 }),
+  synth_piano: computed("piano", 0.53, 0.09),
+
+  ep_70s: recorded("ep_70s", { level: 2.2, release: 0.07 }),
+  ep_80s: recorded("ep_80s", { level: 2.06, release: 0.08 }),
+  clavinet: recorded("clavinet", { level: 1.79, release: 0.03 }),
+  harpsichord: recorded("harpsichord", { level: 1.96, release: 0.06 }),
+  celesta: recorded("celesta", { level: 1.98, release: 0.25 }),
+  synth_keys: computed("electric_piano", 0.272, 0.07),
+
+  jazz_organ: recorded("jazz_organ", { level: 1.85, release: 0.02 }),
+  rock_organ: recorded("rock_organ", { level: 1.84, release: 0.025 }),
+  church_organ: recorded("church_organ", { level: 1.82, release: 0.22 }),
+  accordion: recorded("accordion", { level: 1.72, release: 0.05 }),
+  synth_organ: { play: organ(0.216) },
+
+  nylon_guitar: recorded("nylon_guitar", { level: 2.05, release: 0.1 }),
+  steel_guitar: recorded("steel_guitar", { level: 2.05, release: 0.1 }),
+  clean_guitar: recorded("clean_guitar", { level: 2.14, release: 0.08 }),
+  muted_guitar: recorded("muted_guitar", { level: 1.75, release: 0.05 }),
+  distortion_guitar: recorded("distortion_guitar", { level: 2.31, release: 0.05 }),
+  harp: recorded("harp", { level: 2.04, release: 0.4 }),
+  kalimba: recorded("kalimba", { level: 1.36, release: 0.3 }),
+  synth_pluck: computed("pluck", 0.465, 0.16),
+
+  classic_lead: { play: classicLead(0.163) },
+  chip_lead: { play: chipLead(0.487) },
+  soft_lead: { play: softLead(0.216) },
+  bright_lead: { play: brightLead(0.115) },
+  metallic_lead: { play: metallicLead(0.15) },
+
+  warm_pad: { play: warmPad(0.115) },
+  crystal_pad: { play: crystalPad(0.112) },
+  dark_pad: { play: darkPad(0.113) },
+  choir: recorded("choir", { level: 1.4, release: 0.16 }),
+  moving_pad: { play: movingPad(0.0985) },
+
+  orchestra: recorded("orchestra", { level: 1.53, release: 0.14 }),
+  violin: recorded("violin", { level: 1.64, release: 0.09 }),
+  cello: recorded("cello", { level: 1.6, release: 0.1 }),
+  pizzicato: recorded("pizzicato", { level: 1.32, release: 0.2 }),
+  tremolo_strings: recorded("tremolo_strings", { level: 2.15, release: 0.1, from: "orchestra", tremolo: 6.6, eq: [["highshelf", 2200, 3]] }),
+  synth_strings: { play: synthStrings(0.139) },
+
+  classic_bass: { play: classicBass(0.193) },
+  sub_bass: { play: subBass(0.339) },
+  acid_bass: { play: acidBass(0.291) },
+  fat_bass: { play: fatBass(0.208) },
+
+  finger_bass: recorded("finger_bass", { level: 2.44, release: 0.045 }),
+  pick_bass: recorded("pick_bass", { level: 2.57, release: 0.04 }),
+  slap_bass: recorded("slap_bass", { level: 2.21, release: 0.04 }),
+  fretless_bass: recorded("fretless_bass", { level: 2.57, release: 0.06 }),
+  upright_bass: recorded("upright_bass", { level: 2.32, release: 0.07 }),
+  synth_electric_bass: computed("bass_electric", 0.435, 0.045),
+};
+
+/** Peça por peça, para o bumbo, a caixa e os pratos guardarem a mesma proporção em todas as baterias. */
+const KIT_LEVEL: Record<KitId, Record<DrumId, number>> = {
+  classic_kit: { kick: 0.961, snare: 0.729, hihat_closed: 0.447, hihat_open: 0.312, clap: 0.653, tom: 0.663 },
+  kit_808: { kick: 0.718, snare: 0.946, hihat_closed: 1.02, hihat_open: 0.647, clap: 0.712, tom: 0.588 },
+  dance_kit: { kick: 0.84, snare: 0.412, hihat_closed: 0.512, hihat_open: 0.368, clap: 0.477, tom: 0.546 },
+  acoustic_kit: { kick: 1.4, snare: 0.76, hihat_closed: 0.427, hihat_open: 0.275, clap: 1.09, tom: 0.76 },
+  lofi_kit: { kick: 0.876, snare: 0.804, hihat_closed: 0.531, hihat_open: 0.387, clap: 1.06, tom: 0.727 },
+  rock_kit: { kick: 1.03, snare: 0.488, hihat_closed: 0.336, hihat_open: 0.232, clap: 0.794, tom: 0.644 },
+};
+
+export function playNote(ctx: BaseAudioContext, out: AudioNode, timbre: TimbreId, n: NoteOn): Voice | null {
+  return isKit(timbre) ? null : VOICES[timbre].play(new Builder(ctx, out, n.time), n);
 }
 
-export function playDrum(ctx: BaseAudioContext, out: AudioNode, drum: DrumId, time: number, velocity: number): Voice {
+export function playDrum(ctx: BaseAudioContext, out: AudioNode, kit: TimbreId, drum: DrumId, time: number, velocity: number): Voice | null {
+  if (!isKit(kit)) return null;
   const b = new Builder(ctx, out, time);
   const source = ctx.createBufferSource();
-  source.buffer = soundBuffer({ drum, rate: ctx.sampleRate });
-  const amp = b.gain(TRIM.drum_kit * DRUM_LEVEL[drum] * loudness(velocity));
+  source.buffer = soundBuffer({ kit, drum, rate: ctx.sampleRate });
+  const amp = b.gain(KIT_LEVEL[kit][drum] * loudness(velocity));
   source.connect(amp).connect(b.gate);
   const end = time + source.buffer.duration;
   b.run(source, end);
   return b.finish(end, drum);
 }
 
-const COMPUTED: ReadonlySet<InstrumentId> = new Set<ToneId>(["piano", "electric_piano", "pluck", "bass_electric"]);
-
-/** O som calculado que a nota vai pedir, ou null para os instrumentos feitos de osciladores, que nascem na hora. */
-export function soundOf(instrument: InstrumentId, { midi, drum }: { midi: number | null; drum: DrumId | null }, rate: number): Sound | null {
-  if (drum) return { drum, rate };
-  return midi !== null && COMPUTED.has(instrument) ? { tone: instrument as ToneId, midi, rate } : null;
+/** O que precisa estar pronto antes de uma nota tocar: um som calculado, uma gravação, ou os dois. */
+export interface Need { sound?: Sound; recording?: { timbre: TimbreId; midi: number; rate: number } }
+export function needOf(timbre: TimbreId, { midi, drum }: { midi: number | null; drum: DrumId | null }, rate: number): Need {
+  if (isKit(timbre)) return drum ? { sound: { kit: timbre, drum, rate } } : {};
+  if (midi === null) return {};
+  const { tone, pack } = VOICES[timbre];
+  // No timbre gravado, o som calculado é o do sintetizador que o substitui.
+  const spare = tone ?? (pack && VOICES[FALLBACK[TIMBRES[timbre].instrument]!].tone);
+  return { ...(spare && { sound: { tone: spare, midi, rate } }), ...(pack && { recording: { timbre: pack, midi, rate } }) };
 }
+
+/** Tudo o que estas partes vão pedir ao tocar o loop da música. */
+export const needsOf = (parts: readonly Part[], song: Song, rate: number): Need[] =>
+  [...loopContent({ ...song, parts: [...parts] }).lanes].flatMap(([id, events]) => {
+    const timbre = timbreOf(parts.find((p) => p.id === id)!);
+    return events.map((event) => needOf(timbre, event, rate));
+  });

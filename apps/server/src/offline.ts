@@ -1,6 +1,6 @@
 import {
-  BPM_RANGE, isInKey, keyLabel, LOOP_BARS, loopBeats, phraseBars, pitchToMidi, TONICS,
-  type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song,
+  BPM_RANGE, isInKey, keyLabel, LOOP_BARS, loopBeats, phraseBars, pitchToMidi, timbreOf, TIMBRES, timbresOf, TONICS,
+  type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song, type TimbreId,
 } from "@songdev/core";
 import { arrange } from "./arrange.ts";
 import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
@@ -38,34 +38,66 @@ export const digits = (text: string): string =>
   text.replace(NUMBER_WORDS, (found) => String(found.split(" e ").reduce((sum, word) => sum + NUMBERS[word]!, 0)));
 
 const INSTRUMENT_WORDS: { instrument: InstrumentId; name: string; pattern: RegExp }[] = [
-  { instrument: "bass_synth", name: "baixo sintetizado", pattern: /\bbaixo (?:sintetizado|synth|eletronico)\b|\b808\b|\bsub\b/ },
-  { instrument: "electric_piano", name: "teclado", pattern: /\bpiano eletrico\b|\bteclad\w+\b|\brhodes\b/ },
+  // Em "bateria 808" o número fala da bateria; sozinho, é o baixo.
+  { instrument: "bass_synth", name: "baixo sintetizado", pattern: /\bbaixo (?:sintetizado|synth|eletronico)\b|(?<!\b(?:bateria|batida|beat|percussao)(?: \w+)? )\b808\b(?! [nd]a bateria)|\bsub\b/ },
+  { instrument: "piano", name: "piano", pattern: /\bpiano eletrico de cauda\b/ },
+  { instrument: "electric_piano", name: "teclado", pattern: /\bpiano eletrico\b|\bteclad\w+\b|\brhodes\b|\bclavinete?\b|\bcravo\b|\bcelesta\b/ },
   { instrument: "piano", name: "piano", pattern: /\bpiano\b/ },
   { instrument: "organ", name: "órgão", pattern: /\borgao\b|\bsanfona\b|\bacordeao\b/ },
-  { instrument: "synth_pad", name: "pad", pattern: /\bpad\b|\bcama\b|\bcolchao\b|\batmosfera\b/ },
-  { instrument: "strings", name: "cordas", pattern: /\bcordas\b|\bviolinos?\b|\borquestra\b/ },
-  { instrument: "synth_lead", name: "sintetizador", pattern: /\bsintetizador\b|\bsynth\b|\blead\b|\bflauta\b|\bmelodia\b(?! d[eo] )/ },
+  { instrument: "synth_pad", name: "pad", pattern: /\bpad\b|\bcama\b|\bcolchao\b|\batmosfera\b|\bcoro\b|\bcoral\b|\bvozes\b/ },
+  { instrument: "strings", name: "cordas", pattern: /\bcordas\b|\bviolinos?\b|\bvioloncelos?\b|\bcello\b|\bpizzicatos?\b|\borquestra\b/ },
+  { instrument: "synth_lead", name: "sintetizador", pattern: /\bsintetizador\b|\bsynth\b|\blead\b|\bflauta\b|\b8 ?bits?\b|\bmelodia\b(?! d[eo] )/ },
   { instrument: "drum_kit", name: "bateria", pattern: /\bbateria\b|\bbatida\b|\bbeat\b|\bpercussao\b|\blevada\b(?! de)|\bbumbo\b/ },
   { instrument: "bass_electric", name: "baixo", pattern: /\b(?:contra)?baixo\b/ },
-  { instrument: "pluck", name: "dedilhado", pattern: /\bviolao\b|\bguitarra\b|\bcavaquinho\b|\bharpa\b/ },
+  { instrument: "pluck", name: "dedilhado", pattern: /\bviolao\b|\bviola\b|\bguitarra\b|\bcavaquinho\b|\bharpa\b|\bkalimba\b/ },
 ];
 /** Nome com acento quando a pessoa usou outra palavra para o mesmo som. */
 const SPOKEN_NAMES: Record<string, string> = {
-  violao: "violão", guitarra: "guitarra", cavaquinho: "cavaquinho", harpa: "harpa", sanfona: "sanfona", acordeao: "acordeão",
-  flauta: "flauta", melodia: "melodia", violino: "violino", violinos: "violinos", contrabaixo: "contrabaixo",
+  violao: "violão", viola: "viola", guitarra: "guitarra", cavaquinho: "cavaquinho", harpa: "harpa", kalimba: "kalimba", sanfona: "sanfona", acordeao: "acordeão",
+  flauta: "flauta", melodia: "melodia", violino: "violino", violinos: "violinos", violoncelo: "violoncelo", cello: "violoncelo", contrabaixo: "contrabaixo",
+  clavinet: "clavinete", clavinete: "clavinete", cravo: "cravo", celesta: "celesta", coro: "coro", coral: "coral", vozes: "vozes",
 };
+
+/** Palavras que dizem o timbre quando já se sabe o instrumento. Vale a primeira que aparecer, de cima para baixo. */
+const TIMBRE_WORDS: Partial<Record<TimbreId, RegExp>> = {
+  electric_grand: /\beletrico de cauda\b/, grand_piano: /\bde cauda\b|\bacustico\b/, bright_piano: /\bbrilhante\b/,
+  bar_piano: /\bde (?:bar|boteco|saloon)\b|\bhonky\b|\bdesafinado\b/, synth_piano: /\bsintetizado\b|\beletronico\b/,
+  ep_70s: /\banos 70\b|\brhodes\b/, ep_80s: /\banos 80\b/, clavinet: /\bclavinete?\b/, harpsichord: /\bcravo\b/, celesta: /\bcelesta\b/, synth_keys: /\bsintetizado\b|\beletronico\b/,
+  jazz_organ: /\bjazz\b|\bhammond\b/, rock_organ: /\brock\b/, church_organ: /\bigreja\b|\bcatedral\b|\btubos\b/, accordion: /\bsanfona\b|\bacordeao\b/, synth_organ: /\bsintetizado\b|\beletronico\b/,
+  steel_guitar: /\bde aco\b|\bfolk\b|\bcavaquinho\b|\bviola\b/, distortion_guitar: /\bdistor\w+\b|\brock\b|\bpesada\b/, muted_guitar: /\babafad\w+\b/,
+  nylon_guitar: /\bnylon\b|\bviolao\b/, clean_guitar: /\bguitarra\b|\blimpa\b/, harp: /\bharpa\b/, kalimba: /\bkalimba\b/, synth_pluck: /\bsintetizado\b/,
+  chip_lead: /\b8 ?bits?\b|\bvideo ?game\b/, soft_lead: /\bsuave\b|\bflauta\b/, bright_lead: /\bbrilhante\b/, metallic_lead: /\bmetalic[oa]\b/, classic_lead: /\bclassic[oa]\b/,
+  crystal_pad: /\bcristal\w*\b/, dark_pad: /\bescur[oa]\b/, choir: /\bcoro\b|\bcoral\b|\bvozes\b/, moving_pad: /\bmovimento\b/, warm_pad: /\bquente\b/,
+  pizzicato: /\bpizzicatos?\b/, tremolo_strings: /\btremolo\b/, cello: /\bvioloncelos?\b|\bcello\b/, violin: /\bviolinos?\b/, synth_strings: /\bsintetizadas\b/, orchestra: /\borquestra\b/,
+  acid_bass: /\bacid[oa]\b/, sub_bass: /\bsub\b|\b808\b/, fat_bass: /\bencorpado\b|\bgordo\b/, classic_bass: /\bclassico\b/,
+  finger_bass: /\bdedos?\b/, pick_bass: /\bpalheta\b/, slap_bass: /\bslap\b/, fretless_bass: /\bsem trastes?\b/, upright_bass: /\bacustico\b|\bjazz\b/,
+  kit_808: /\b808\b|\btrap\b/, dance_kit: /\bdancante\b|\beletronica\b|\bhouse\b/, acoustic_kit: /\bacustica\b/, lofi_kit: /\blo-?fi\b/, rock_kit: /\brock\b/, classic_kit: /\bclassica\b/,
+};
+interface SpokenTimbre { instrument: InstrumentId; timbre: TimbreId; words: string }
+/** Baixo elétrico e sintetizado são "o baixo" para quem pede; nos outros, o instrumento citado já decide. */
+function timbreIn(text: string, instrument: InstrumentId): SpokenTimbre | undefined {
+  const around = FAMILIES[0]!.includes(instrument) ? [instrument, ...FAMILIES[0]!] : [instrument];
+  for (const near of around) {
+    for (const [timbre, pattern] of Object.entries(TIMBRE_WORDS) as [TimbreId, RegExp][]) {
+      const words = TIMBRES[timbre].instrument === near ? pattern.exec(text)?.[0] : undefined;
+      if (words) return { instrument: near, timbre, words };
+    }
+  }
+  return undefined;
+}
+
 const FAMILIES: InstrumentId[][] = [["bass_electric", "bass_synth"], ["electric_piano", "piano", "organ"], ["synth_lead", "synth_pad"]];
 const familyOf = (instrument: InstrumentId): InstrumentId[] => FAMILIES.find((f) => f.includes(instrument)) ?? [instrument];
 const notFound = (name: string): string => `Não achei ${name} na música.`;
 
-interface Mention { instrument: InstrumentId; name: string; index: number }
+interface Mention { instrument: InstrumentId; name: string; index: number; /** Como a pessoa escreveu. */ words?: string }
 function instrumentsIn(text: string): Mention[] {
   const found: Mention[] = [];
   let rest = text;
   for (const { instrument, name, pattern } of INSTRUMENT_WORDS) {
     const match = pattern.exec(rest);
     if (!match) continue;
-    found.push({ instrument, name: SPOKEN_NAMES[match[0]] ?? name, index: match.index });
+    found.push({ instrument, name: SPOKEN_NAMES[match[0]] ?? name, index: match.index, words: match[0] });
     // Apaga o trecho lido para "piano elétrico" não contar também como piano.
     rest = rest.slice(0, match.index) + " ".repeat(match[0].length) + rest.slice(match.index + match[0].length);
   }
@@ -87,6 +119,10 @@ function keyIn(text: string, mode: Mode): Key | null {
 const ORDINALS = ["primeira", "segunda", "terceira", "quarta", "quinta", "sexta", "setima", "oitava"];
 const NOTE_REF = new RegExp(`\\b(?:(ultima|${ORDINALS.join("|")}) not(?:a|inha)|not(?:a|inha) (\\d+)|not(?:a|inha) (?:do|no) (final|fim))\\b`);
 
+/** "outro timbre no baixo", "muda o som do teclado": sem dizer qual, vai para o próximo. */
+const OTHER_TIMBRE = /\b(?:outro|proximo|troca\w*|troque|muda\w*|mude|varia\w*|varie) (?:(?:o|de|esse|outro) )*(?:timbre|som)\b/;
+/** Fala de como a parte deve soar, e não só dela: "gostei do baixo ácido" não pede nada. */
+const SHAPE = /\b(deix\w+|fi[cq]\w+|usa\w*|use|mais|som de)\b/;
 const ALL = /\b(tudo|todos|todas|todo mundo|musica|geral)\b/;
 const SHOWN = /\b(assim|(desse|deste) jeito|(dessa|desta) forma|cantei|cantar|mostrar|essas notas|ess[ae] aqui|isso aqui|tan tan|tum ta|la la)\b/;
 const CHANGE = /\b(troca\w*|troque|muda\w*|mude|substitu\w+|transforma\w*|vira)\b/;
@@ -292,6 +328,9 @@ class Reader {
 
   #partChange(c: string, mentions: Mention[]): Reading {
     const mention = mentions[0];
+    const swap = /^(.*)\bcom (?:o )?som de\b(.*)$/.exec(c) ?? (CHANGE.test(c) ? /^(.*)\b(?:por|pel[oa]|para|pra|pro|em|num|numa)\b(.*)$/.exec(c) : null);
+    const next = swap && instrumentsIn(swap[2]!)[0]?.instrument;
+    if (OTHER_TIMBRE.test(c) && (!next || /\b(outro|proximo)\b/.test(c))) return this.#on(c, (part) => [setSound(part, (swap && soundIn(swap[2]!, part)) ?? nextTimbre(part))]);
     if (mention && this.#isNew(c, mention)) return this.#addWithMix(c, mention);
 
     if (/\b(refaz\w*|refaca|regrava\w*)\b/.test(c)) return this.#on(c, (part) => [this.#replace(part)]);
@@ -299,13 +338,9 @@ class Reader {
     const note = this.#noteChange(c);
     if (note) return note;
 
-    const swap = /^(.*)\bcom (?:o )?som de\b(.*)$/.exec(c) ?? (CHANGE.test(c) ? /^(.*)\b(?:por|para|pra|pro|em|num|numa)\b(.*)$/.exec(c) : null);
-    const next = swap && instrumentsIn(swap[2]!)[0]?.instrument;
-    if (next) {
-      return this.#on(swap[1]!, (part) => {
-        const instrument = next === "synth_lead" && FAMILIES[0]!.includes(part.instrument) ? "bass_synth" : next;
-        return [{ tool: "set_instrument", args: { part_id: part.id, instrument } }];
-      });
+    if (swap) {
+      const target = this.#resolve(swap[1]!);
+      if (next || (typeof target === "object" && soundIn(swap[2]!, target))) return this.#on(swap[1]!, (part) => [setSound(part, soundIn(swap[2]!, part, next)!)]);
     }
     if (CHANGE.test(c) && mention && SHOWN.test(c)) return this.#on(c, (part) => [this.#replace(part)]);
     if (/\bnotas?\b/.test(c)) {
@@ -322,6 +357,8 @@ class Reader {
 
     const mix = this.#mix(c);
     if (mix) return this.#on(c, mix, /\bvolume\b/.test(c) || UP.test(c) || DOWN.test(c));
+    const timbre = this.#timbreChange(c, mention);
+    if (timbre) return timbre;
     if (/\b(mais chei[oa]|encorpad[oa])\b/.test(c)) return this.#add({ instrument: "synth_pad", name: "pad", index: 0 });
 
     if (this.#again && mention && !ADD.test(c)) return this.#on(c, this.#again);
@@ -336,6 +373,18 @@ class Reader {
     const target = mention && this.#resolve(c);
     if (target && typeof target !== "string") this.#last = target;
     return null;
+  }
+
+  /** "deixa o baixo mais ácido", "bateria 808", "põe distorção na guitarra": outro som para uma parte que já existe. */
+  #timbreChange(c: string, mention: Mention | undefined): Reading {
+    const target = this.#resolve(c);
+    const before = mention ? c.slice(0, mention.index) : "";
+    const spoken = timbreIn(mention ? c.replace(mention.words ?? "", " ") : c, typeof target === "object" ? target.instrument : mention?.instrument ?? "piano");
+    if (!spoken || target === undefined || !(SHAPE.test(c) || ADD.test(c) || CHANGE.test(c) || /^(?:[oa]s? )?$/.test(before))) return null;
+    if (typeof target === "string") return ADD.test(c) || before === "" ? null : target;
+    // "Coloca violão de aço" com uma harpa na música pede um violão novo.
+    const known = !mention || /\b(?:[oa]s?|[dn][oa]s?|ess[ae]) $/.test(before) || plain(target.name).includes(mention.words ?? "");
+    return known ? this.#on(c, (part) => [setSound(part, spoken)]) : null;
   }
 
   #isNew(c: string, mention: Mention): boolean {
@@ -425,16 +474,18 @@ class Reader {
   }
 
   #addWithMix(c: string, mention: Mention): ToolCall[] {
-    const calls = this.#add(mention);
+    const spoken = timbreIn(c.slice(mention.index), mention.instrument);
+    const calls = this.#add(mention, spoken?.timbre);
     const added = calls[0]!.tool === "add_part" ? this.#last : undefined;
-    // Só ajustes de som: "um baixo com eco", "um teclado mais escuro".
-    const rest = c.slice(0, mention.index) + c.slice(mention.index).replace(/^\w+/, "");
+    // Só ajustes de som: "um baixo com eco", "um teclado mais escuro". Em "pad escuro", o timbre já é escuro.
+    const rest = c.slice(0, mention.index) + c.slice(mention.index).replace(/^\w+/, "").replace(spoken?.words ?? "", " ");
     const mix = added ? this.#mix(rest, true) : null;
     return added && mix ? [...calls, ...mix(added)] : calls;
   }
 
-  #add({ instrument, name }: Mention): ToolCall[] {
+  #add({ instrument: family, name }: Mention, timbre?: TimbreId): ToolCall[] {
     const { capture } = this.#input;
+    const instrument = timbre ? TIMBRES[timbre].instrument : family;
     const drums = instrument === "drum_kit";
     const captured = (drums ? capture?.hits.length : capture?.notes.length) ?? 0;
     this.#again = undefined;
@@ -448,11 +499,11 @@ class Reader {
     const events = captured > 0
       ? { events_from: "captured", ...this.#fill(drums), ...(/\b(num|um|em) arpejo\b/.test(this.#text) && { pattern: arpeggioIn(this.#text) }) }
       : { events_from: "written", ...arrange(instrument, this.#song, this.#text) };
-    const part: Target = { id: partIdFor(label, { ...this.#song, parts: this.#parts as Part[] }), name: label, instrument, reverb: 0.15, echo: 0, darkness: 0 };
+    const part: Target = { id: partIdFor(label, { ...this.#song, parts: this.#parts as Part[] }), name: label, instrument, timbre, reverb: 0.15, echo: 0, darkness: 0 };
     this.#parts.push(part);
     this.#added.add(part);
     this.#last = part;
-    return [{ tool: "add_part", args: { name: label, instrument, ...events } }];
+    return [{ tool: "add_part", args: { name: label, instrument, ...(timbre && { timbre }), ...events } }];
   }
 
   /** Quem canta mostra a frase uma vez só. Ela se repete até preencher o loop, a não ser que o pedido diga o contrário. */
@@ -508,3 +559,21 @@ class Reader {
 }
 
 const edit = (part: Target, args: Record<string, unknown>): ToolCall => ({ tool: "edit_notes", args: { part_id: part.id, ...args } });
+
+type NewSound = Pick<Part, "instrument" | "timbre">;
+const setSound = (part: Target, { instrument, timbre }: NewSound): ToolCall => ({ tool: "set_instrument", args: { part_id: part.id, instrument, ...(timbre && { timbre }) } });
+
+function nextTimbre({ instrument, timbre }: Target): NewSound {
+  const own = timbresOf(instrument);
+  return { instrument, timbre: own[(own.indexOf(timbreOf({ instrument, timbre })) + 1) % own.length] };
+}
+
+/** O som pedido em um trecho, para uma parte que já existe. `named` é o instrumento citado nele. */
+function soundIn(text: string, part: Target, named?: InstrumentId | null): NewSound | undefined {
+  // "Muda a bateria para 808": o 808 sozinho seria um baixo.
+  const kit = part.instrument === "drum_kit" ? timbreIn(text, "drum_kit") : undefined;
+  const bass = named === "synth_lead" && FAMILIES[0]!.includes(part.instrument);
+  const instrument = kit ? "drum_kit" : bass ? "bass_synth" : named ?? part.instrument;
+  const spoken = kit ?? timbreIn(text, instrument);
+  return spoken ?? (named ? { instrument } : undefined);
+}

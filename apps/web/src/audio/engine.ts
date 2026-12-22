@@ -1,12 +1,11 @@
-import { loopBeats, type Part, type Song } from "@songdev/core";
+import { loopBeats, pitchToMidi, timbreOf, TIMBRES, type DrumId, type Part, type Song, type TimbreId } from "@songdev/core";
 import { dbToGain, MASTER_LATENCY } from "./effects.ts";
 import { Metronome } from "./metronome.ts";
-import { Mixer, type Mix, type SampleSource } from "./mixer.ts";
+import { Mixer, type Mix } from "./mixer.ts";
 import { prepareSounds } from "./prepare.ts";
 import { createTicker, type Ticker } from "./ticker.ts";
-import { loopContent, Timeline, type Position } from "./timeline.ts";
-import type { Sound } from "./tones.ts";
-import { soundOf } from "./voices.ts";
+import { loopContent, Timeline, type Position, type ScheduledEvent } from "./timeline.ts";
+import { needOf, needsOf } from "./voices.ts";
 
 /** Quanto a música abaixa enquanto alguém usa o microfone. */
 export type Duck = "none" | "singing" | "speaking";
@@ -26,8 +25,12 @@ const HORIZON = 0.15;
 const HIDDEN_HORIZON = 1;
 const LATE_LIMIT = 0.06;
 const LEAD = 0.07;
-/** Quanto o Tocar espera por sons ainda não calculados, antes de começar assim mesmo. */
+/** Quanto o Tocar espera por sons ainda não prontos, antes de começar assim mesmo. */
 const PATIENCE_MS = 300;
+/** Ao experimentar um timbre, vale esperar mais: a pessoa quer ouvir a gravação, e não o som que a substitui. */
+const TRY_PATIENCE_MS = 2000;
+const SAMPLE_NOTE = 60;
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** Toca a música em tempo real. A tela pergunta a posição; ninguém conta batidas por fora. */
 export class Engine {
@@ -47,6 +50,8 @@ export class Engine {
   #signatures = new Map<string, string>();
   /** Cresce a cada play e pause: um play que ainda esperava o áudio acordar perde a vez. */
   #turn = 0;
+  /** Timbres experimentados: só o último pedido chega a soar. */
+  #attempts = 0;
   /** Cliques pedidos pela pessoa. */
   metronome = false;
   /** Cliques obrigatórios enquanto alguém canta sem bateria para se guiar. */
@@ -68,8 +73,6 @@ export class Engine {
   subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
   #changed(): void { for (const listener of this.#listeners) listener(); }
 
-  setSamples(samples: SampleSource | null): void { this.mixer.samples = samples; }
-
   setSong(song: Song): void {
     this.#song = song;
     this.#apply();
@@ -85,7 +88,7 @@ export class Engine {
 
   /** A prévia entra no ponto em que o loop está; só as partes de verdade esperam a próxima volta. */
   async #joinNow(part: Part): Promise<void> {
-    await prepareSounds(this.#sounds([part]));
+    await prepareSounds(needsOf([part], this.#song, this.ctx.sampleRate));
     if (this.#extra === part) this.#timeline?.setLane(part.id, loopContent(this.#heard).lanes.get(part.id) ?? []);
   }
 
@@ -108,7 +111,7 @@ export class Engine {
     this.mixer.sync(this.#with(this.#extra ?? this.#leaving));
     const before = this.#signatures;
     this.#signatures = new Map(song.parts.map((p) => [p.id, JSON.stringify([p.notes, p.hits, song.loopBars])]));
-    void prepareSounds(this.#sounds(song.parts));
+    void prepareSounds(needsOf(song.parts, song, this.ctx.sampleRate));
     if (!this.#timeline) { this.#pending = new Set(); return; }
     this.#timeline.drop([...before.keys()].filter((id) => !this.#signatures.has(id) && id !== this.#leaving?.id));
     this.#timeline.setBpm(song.bpm);
@@ -118,20 +121,39 @@ export class Engine {
     this.#changed();
   }
 
-  /** Os sons calculados que estas partes usam. */
-  #sounds(parts: readonly Part[]): Sound[] {
-    return [...loopContent({ ...this.#song, parts: [...parts] }).lanes].flatMap(([id, events]) => {
-      const { instrument } = parts.find((p) => p.id === id)!;
-      return events.map((event) => soundOf(instrument, event, this.ctx.sampleRate)).filter((sound) => sound !== null);
-    });
-  }
-
   preview(partId: string, mix: Partial<Mix>): void { this.mixer.preview(partId, mix); }
 
   /** Toca uma nota avulsa com o som da parte, para conferir uma correção. */
   async audition(partId: string, midi: number): Promise<void> {
     await this.ctx.resume();
-    this.mixer.play({ partId, midi, drum: null, velocity: 0.85, startBeat: 0, beats: 0, time: this.ctx.currentTime + 0.01, seconds: 0.45 });
+    this.#sound(partId, { midi, seconds: 0.45 });
+  }
+
+  /**
+   * Toca a primeira nota da parte, ou uma batida curta, para conhecer um timbre. Ele não precisa ser o da parte:
+   * dá para ouvir antes de escolher, com o volume, o escuro e o reverb que a parte já tem.
+   */
+  async tryOut(partId: string, timbre?: TimbreId): Promise<void> {
+    const part = this.#song.parts.find((p) => p.id === partId);
+    // Com a música tocando, o timbre da parte já está soando.
+    if (!part || (this.playing && !timbre)) return;
+    const sound = timbre ?? timbreOf(part);
+    const attempt = ++this.#attempts;
+    const first = part.notes.toSorted((a, b) => a.startBeat - b.startBeat)[0];
+    const events: Pick<ScheduledEvent, "midi" | "drum" | "seconds">[] = TIMBRES[sound].instrument === "drum_kit"
+      ? (["kick", "hihat_closed", "snare", "hihat_open"] as const).map((drum) => ({ midi: null, drum, seconds: 0 }))
+      : [{ midi: first ? pitchToMidi(first.pitch)! : SAMPLE_NOTE, drum: null, seconds: 1.1 }];
+    const ready = prepareSounds(events.map((event) => needOf(sound, event, this.ctx.sampleRate)));
+    await this.ctx.resume();
+    await Promise.race([ready, wait(TRY_PATIENCE_MS)]);
+    // Outra escolha, ou o Tocar, veio enquanto a gravação carregava.
+    if (attempt !== this.#attempts || (this.playing && !timbre)) return;
+    if (!this.playing) this.mixer.silence();
+    events.forEach((event, i) => this.#sound(partId, { ...event, delay: i * 0.22, timbre: sound }));
+  }
+
+  #sound(partId: string, { midi, drum = null, seconds, delay = 0, timbre }: { midi: number | null; drum?: DrumId | null; seconds: number; delay?: number; timbre?: TimbreId }): void {
+    this.mixer.play({ partId, midi, drum, velocity: 0.85, startBeat: 0, beats: 0, time: this.ctx.currentTime + 0.01 + delay, seconds }, timbre);
   }
 
   duck(level: Duck): void {
@@ -140,9 +162,9 @@ export class Engine {
 
   async play({ from, countIn = 0, until, onEnd }: PlayOptions = {}): Promise<void> {
     const turn = ++this.#turn;
-    const ready = prepareSounds(this.#sounds(this.#heard.parts));
+    const ready = prepareSounds(needsOf(this.#heard.parts, this.#song, this.ctx.sampleRate));
     await this.ctx.resume();
-    await Promise.race([ready, new Promise((done) => setTimeout(done, PATIENCE_MS))]);
+    await Promise.race([ready, wait(PATIENCE_MS)]);
     if (turn !== this.#turn) return;
     this.#halt();
     const start = countIn > 0 ? -countIn : (from ?? this.#resumeAt) % loopBeats(this.#song);

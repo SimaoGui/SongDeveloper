@@ -46,7 +46,7 @@ describe("mensagem do pedido", () => {
 
   it("resume música, seleção e canto", () => {
     const text = buildUserMessage({ song, text: "abaixa", capture: sung, context: { playing: true, positionBeat: 1.23456, selectedPartId: "baixo" } });
-    expect(text).toContain('"id":"baixo"');
+    expect(text).toContain('"id":"baixo","name":"baixo","instrument":"bass_electric","timbre":"finger_bass"');
     expect(text).toContain('"notes":"0:A1@0+1"');
     expect(text).toContain('"hits":{"kick":"0 2"}');
     expect(text).toContain('"pitches_by_bar":["A","-","-","-"]');

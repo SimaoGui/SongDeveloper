@@ -1,0 +1,14 @@
+Gravações de instrumentos usadas nos timbres do SongDeveloper
+
+Obra: FluidR3 GM, (c) 2000-2002, 2008 Frank Wen
+Notas em MP3: MIDI.js Soundfonts, de Benjamin Gleitzman
+  https://github.com/gleitz/midi-js-soundfonts (pasta FluidR3_GM)
+Licença: Creative Commons Atribuição 3.0 (CC BY 3.0)
+  https://creativecommons.org/licenses/by/3.0/us/
+
+O que mudou: foi escolhida cerca de uma nota a cada três semitons, e as de cada instrumento
+foram reunidas em um arquivo .bin, com medidas de afinação, volume e repetição. Ao tocar, o app
+corta o silêncio do começo, ajusta a afinação e o volume, e repete um trecho nas notas longas.
+O piano brilhante, o piano de bar e as cordas em trêmulo são variações feitas pelo app.
+
+Para refazer os arquivos: tools/timbres, com "npm run timbres".

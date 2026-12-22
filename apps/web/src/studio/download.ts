@@ -2,15 +2,13 @@ import { keyLabel } from "@songdev/core";
 import { renderLoop } from "../audio/render.ts";
 import { encodePcm16 } from "../audio/wav.ts";
 import { audioContext } from "../state/audio.ts";
-import { currentSamples } from "../state/samples.ts";
 import { showNotice, useStudio } from "../state/studio.ts";
 
 /** Uma volta do loop em WAV estéreo, com as caudas da volta anterior no começo. */
 export async function downloadLoop(): Promise<void> {
   const { song } = useStudio.getState();
   try {
-    const sounds = currentSamples();
-    const buffer = await renderLoop(song, { sampleRate: audioContext().sampleRate, samples: sounds && ((ctx) => sounds.forContext(ctx, song)) });
+    const buffer = await renderLoop(song, audioContext().sampleRate);
     const bytes = encodePcm16([buffer.getChannelData(0), buffer.getChannelData(1)], buffer.sampleRate);
     const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
     const link = document.createElement("a");

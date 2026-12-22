@@ -1,7 +1,8 @@
 import { DRUMS, midiToHz } from "@songdev/core";
 import { describe, expect, it } from "vitest";
 import { ceilingCurve, darknessToHz, echoSeconds } from "../src/audio/effects.ts";
-import { DRUM_TONES, TONES, type ToneId } from "../src/audio/tones.ts";
+import { KITS, type KitId } from "../src/audio/kits.ts";
+import { TONES, type ToneId } from "../src/audio/tones.ts";
 import { encodePcm16, toBase64 } from "../src/audio/wav.ts";
 
 const RATE = 48_000;
@@ -29,11 +30,13 @@ describe("sons calculados", () => {
     }
   });
 
-  it.each(DRUMS)("%s soa e termina em silêncio", (id) => {
-    const samples = DRUM_TONES[id](RATE);
-    expect(samples.every(Number.isFinite)).toBe(true);
-    expect(samples.reduce((m, x) => Math.max(m, Math.abs(x)), 0)).toBeGreaterThan(0.7);
-    expect(Math.abs(samples.at(-1)!)).toBeLessThan(0.001);
+  it.each(Object.keys(KITS) as KitId[])("%s soa inteira e termina em silêncio", (kit) => {
+    for (const drum of DRUMS) {
+      const samples = KITS[kit][drum](RATE);
+      expect(samples.every(Number.isFinite), drum).toBe(true);
+      expect(samples.reduce((m, x) => Math.max(m, Math.abs(x)), 0), drum).toBeGreaterThan(0.7);
+      expect(Math.abs(samples.at(-1)!), drum).toBeLessThan(0.001);
+    }
   });
 });
 

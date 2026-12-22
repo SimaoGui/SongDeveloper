@@ -17,7 +17,6 @@ export interface LogEntry {
   latencyMs: number | null;
   brain: BrainKind | null;
 }
-export type SamplesState = "off" | "loading" | "on" | "failed";
 
 interface StudioState extends SongView {
   status: "loading" | "ready" | "unreachable";
@@ -30,13 +29,12 @@ interface StudioState extends SongView {
   /** Partes que acabaram de ganhar notas: a tela mostra as notas pousando na faixa. */
   landed: ReadonlyMap<string, number>;
   notice: string | null;
-  samples: SamplesState;
   selected: string | null;
 }
 
 export const useStudio = create<StudioState>(() => ({
   song: emptySong(), revision: 0, canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
-  playing: false, metronome: false, waiting: new Set(), landed: new Map(), notice: null, samples: "off", selected: null,
+  playing: false, metronome: false, waiting: new Set(), landed: new Map(), notice: null, selected: null,
 }));
 const set = useStudio.setState;
 const get = useStudio.getState;

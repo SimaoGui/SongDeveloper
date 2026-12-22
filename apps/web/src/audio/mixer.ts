@@ -1,10 +1,8 @@
-import { isAudible, type InstrumentId, type Part, type Song } from "@songdev/core";
+import { isAudible, timbreOf, type InstrumentId, type Part, type Song, type TimbreId } from "@songdev/core";
+import type { Voice } from "./builder.ts";
 import { createEcho, createMaster, createReverb, darknessToHz, dbToGain, type Echo } from "./effects.ts";
 import type { ScheduledEvent } from "./timeline.ts";
-import { playDrum, playNote, type NoteOn, type Voice } from "./voices.ts";
-
-/** Som gravado opcional. Devolve null quando não há gravação pronta, e então toca o sintetizador. */
-export interface SampleSource { play(instrument: InstrumentId, partId: string, out: AudioNode, note: NoteOn): Voice | null; release(partId: string): void }
+import { playDrum, playNote } from "./voices.ts";
 
 export type Mix = Pick<Part, "volumeDb" | "darkness" | "reverb" | "echo">;
 
@@ -70,7 +68,6 @@ export class Mixer {
   readonly #channels = new Map<string, Channel>();
   #song: Song | null = null;
   #bpm: number | null = null;
-  samples: SampleSource | null = null;
 
   constructor(readonly ctx: BaseAudioContext, out: AudioNode) {
     this.#master = createMaster(ctx, out);
@@ -86,7 +83,6 @@ export class Mixer {
     for (const [id, channel] of this.#channels) {
       if (alive.has(id)) continue;
       channel.close();
-      this.samples?.release(id);
       this.#channels.delete(id);
     }
     for (const part of song.parts) {
@@ -102,7 +98,8 @@ export class Mixer {
     if (part) this.#channels.get(partId)?.apply(part.instrument, { ...part, ...mix }, isAudible(part, this.#song!));
   }
 
-  play(event: ScheduledEvent): void {
+  /** `timbre` troca o da parte só nesta nota. */
+  play(event: ScheduledEvent, timbre?: TimbreId): void {
     const part = this.#song?.parts.find((p) => p.id === event.partId);
     const channel = this.#channels.get(event.partId);
     if (!part || !channel) return;
@@ -110,11 +107,12 @@ export class Mixer {
     if (event.drum) {
       // O chimbal fechado abafa o aberto que ainda estiver soando.
       if (event.drum === "hihat_closed") for (const v of channel.voices) if (v.drum === "hihat_open" && v.start < event.time - 0.001) v.kill(event.time);
-      if (part.instrument === "drum_kit") channel.voices.push(playDrum(this.ctx, channel.input, event.drum, event.time, event.velocity));
-    } else if (event.midi !== null && part.instrument !== "drum_kit") {
-      const note = { midi: event.midi, velocity: event.velocity, time: event.time, seconds: event.seconds };
-      channel.voices.push(this.samples?.play(part.instrument, part.id, channel.input, note) ?? playNote(this.ctx, channel.input, part.instrument, note));
     }
+    const { midi, drum, velocity, time, seconds } = event;
+    const sound = timbre ?? timbreOf(part);
+    const voice = drum ? playDrum(this.ctx, channel.input, sound, drum, time, velocity)
+      : midi === null ? null : playNote(this.ctx, channel.input, sound, { midi, velocity, time, seconds });
+    if (voice) channel.voices.push(voice);
   }
 
   /** Cala tudo, inclusive o que já estava agendado. */
