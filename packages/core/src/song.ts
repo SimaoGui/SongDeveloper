@@ -1,0 +1,76 @@
+import { z } from "zod";
+import { pitchToMidi, TONICS } from "./music.ts";
+
+export const INSTRUMENTS = [
+  "piano", "electric_piano", "organ", "pluck", "synth_lead", "synth_pad", "strings",
+  "bass_synth", "bass_electric", "drum_kit",
+] as const;
+export type InstrumentId = (typeof INSTRUMENTS)[number];
+
+export const INSTRUMENT_LABELS: Record<InstrumentId, string> = {
+  piano: "piano", electric_piano: "teclado", organ: "órgão", pluck: "dedilhado", synth_lead: "sintetizador solo",
+  synth_pad: "pad", strings: "cordas", bass_synth: "baixo sintetizado", bass_electric: "baixo elétrico", drum_kit: "bateria",
+};
+
+export const DRUMS = ["kick", "snare", "hihat_closed", "hihat_open", "clap", "tom"] as const;
+export type DrumId = (typeof DRUMS)[number];
+
+export const BPM_RANGE = { min: 50, max: 220 } as const;
+export const LOOP_BARS = [1, 2, 4, 8] as const;
+export const BEATS_PER_BAR = 4;
+export const MAX_PARTS = 16;
+export const MAX_EVENTS_PER_PART = 512;
+
+const Pitch = z.string().refine((p) => pitchToMidi(p) !== null, "altura inválida; use o formato A3, C#4 ou Eb2").describe("Scientific pitch name, e.g. A3, C#4, Eb2.");
+const Velocity = z.number().min(0.05).max(1);
+
+/** Tempos em batidas (semínimas) a partir do início do loop. */
+export const NoteSchema = z.object({
+  pitch: Pitch,
+  startBeat: z.number().min(0),
+  beats: z.number().positive(),
+  velocity: Velocity.default(0.8),
+  /** Frequência realmente cantada, quando a nota veio da voz. */
+  sungHz: z.number().positive().optional(),
+});
+export type Note = z.infer<typeof NoteSchema>;
+
+export const HitSchema = z.object({ drum: z.enum(DRUMS), startBeat: z.number().min(0), velocity: Velocity.default(0.9) });
+export type Hit = z.infer<typeof HitSchema>;
+
+export const KeySchema = z.object({ tonic: z.enum(TONICS), mode: z.enum(["major", "minor"]) });
+
+export const PartSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(60),
+  instrument: z.enum(INSTRUMENTS),
+  source: z.enum(["canto", "boca", "escrita"]),
+  volumeDb: z.number().min(-40).max(6),
+  muted: z.boolean(),
+  solo: z.boolean(),
+  /** 0 = aberto e brilhante, 1 = bem fechado e escuro. */
+  darkness: z.number().min(0).max(1),
+  reverb: z.number().min(0).max(1),
+  echo: z.number().min(0).max(1),
+  notes: z.array(NoteSchema).max(MAX_EVENTS_PER_PART),
+  hits: z.array(HitSchema).max(MAX_EVENTS_PER_PART),
+});
+export type Part = z.infer<typeof PartSchema>;
+
+export const SongSchema = z.object({
+  schema: z.literal(1),
+  bpm: z.number().min(BPM_RANGE.min).max(BPM_RANGE.max),
+  key: KeySchema,
+  loopBars: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]),
+  parts: z.array(PartSchema).max(MAX_PARTS),
+});
+export type Song = z.infer<typeof SongSchema>;
+
+export const emptySong = (): Song => ({ schema: 1, bpm: 110, key: { tonic: "A", mode: "minor" }, loopBars: 4, parts: [] });
+export const loopBeats = (song: Song): number => song.loopBars * BEATS_PER_BAR;
+
+/** Uma parte soa se não estiver muda e, havendo solo em alguma, se ela também estiver em solo. */
+export function isAudible(part: Part, song: Song): boolean {
+  if (part.muted) return false;
+  return song.parts.some((p) => p.solo) ? part.solo : true;
+}

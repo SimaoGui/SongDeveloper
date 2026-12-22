@@ -1,0 +1,14 @@
+{
+  "name": "@songdev/phase0",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/manifest.ts"
+  },
+  "dependencies": {
+    "@songdev/core": "*",
+    "@songdev/listen": "*",
+    "@songdev/server": "*"
+  }
+}
