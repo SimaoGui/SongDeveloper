@@ -1,14 +1,12 @@
 import { midiToHz, type DrumId } from "@songdev/core";
-import { biquad, finish, noise } from "./dsp.ts";
+import { biquad, finish, make, noise, TAU, type Samples } from "./dsp.ts";
+import { KITS, type KitId } from "./kits.ts";
 
 /**
- * Sons que decaem sozinhos (cordas percutidas, dedilhadas e bateria), calculados amostra a amostra.
+ * Sons que decaem sozinhos (cordas percutidas e dedilhadas), calculados amostra a amostra. As baterias estão em kits.ts.
  * Ficam mais ricos que osciladores ao vivo e custam quase nada na hora de tocar.
  */
 export type ToneId = "piano" | "electric_piano" | "pluck" | "bass_electric";
-type Samples = Float32Array<ArrayBuffer>;
-const TAU = 2 * Math.PI;
-const make = (seconds: number, rate: number): Samples => new Float32Array(Math.round(seconds * rate));
 
 /** Piano: parciais levemente desafinadas entre si, cada uma com queda rápida e depois lenta, mais o martelo. */
 export function piano(midi: number, rate: number): Samples {
@@ -135,99 +133,14 @@ function softStart(out: Samples, rate: number, seconds: number): void {
   for (let i = 0; i < n; i++) out[i]! *= i / n;
 }
 
-/** Tom que cai de `from` até `to` Hz, base do bumbo e do tom. */
-function sweep(rate: number, seconds: number, from: number, to: number, fall: number, decay: number): Samples {
-  const out = make(seconds, rate);
-  let phase = 0;
-  for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
-    phase += (TAU * (to + (from - to) * Math.exp(-t / fall))) / rate;
-    out[i] = Math.sin(phase) * Math.exp(-t / decay);
-  }
-  return out;
-}
-
-function kick(rate: number): Samples {
-  const out = sweep(rate, 0.55, 190, 49, 0.028, 0.15);
-  const rnd = noise(17);
-  const click = biquad("bandpass", 3200, 0.8, rate);
-  for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
-    out[i] = Math.tanh(1.7 * out[i]!) + click(rnd()) * 0.55 * Math.exp(-t / 0.004);
-  }
-  return finish(out, rate, 0.95);
-}
-
-function snare(rate: number): Samples {
-  const out = make(0.34, rate);
-  const rnd = noise(29);
-  const wires = biquad("highpass", 1700, 0.7, rate);
-  const air = biquad("lowpass", 9500, 0.7, rate);
-  let low = 0, high = 0;
-  for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
-    low += (TAU * (182 + 70 * Math.exp(-t / 0.012))) / rate;
-    high += (TAU * (331 + 60 * Math.exp(-t / 0.01))) / rate;
-    const skin = Math.sin(low) * Math.exp(-t / 0.07) * 0.75 + Math.sin(high) * Math.exp(-t / 0.045) * 0.4;
-    out[i] = Math.tanh(1.3 * (skin + air(wires(rnd())) * 0.85 * (0.75 * Math.exp(-t / 0.075) + 0.25 * Math.exp(-t / 0.02))));
-  }
-  return finish(out, rate, 0.92);
-}
-
-/** Seis ondas quadradas fora de harmonia, como nas baterias eletrônicas dos anos 80. */
-function hat(rate: number, seconds: number, decay: number): Samples {
-  const out = make(seconds, rate);
-  const partials = [317, 465, 548, 667, 812, 1130].map((hz) => (hz * 1.55) / rate);
-  const rnd = noise(43);
-  const first = biquad("highpass", 7200, 0.8, rate);
-  const second = biquad("highpass", 6400, 0.7, rate);
-  for (let i = 0; i < out.length; i++) {
-    let x = 0;
-    for (const p of partials) x += (i * p) % 1 < 0.5 ? 1 : -1;
-    const t = i / rate;
-    out[i] = second(first(x * 0.16 + rnd() * 0.5)) * (0.8 * Math.exp(-t / decay) + 0.2 * Math.exp(-t / 0.006));
-  }
-  return finish(out, rate, 0.8);
-}
-
-function clap(rate: number): Samples {
-  const out = make(0.36, rate);
-  const rnd = noise(61);
-  const band = biquad("bandpass", 1250, 1.1, rate);
-  const edge = biquad("highpass", 650, 0.7, rate);
-  const hands = [0, 0.011, 0.022];
-  for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
-    let level = 0;
-    for (const h of hands) if (t >= h) level = Math.max(level, Math.exp(-(t - h) / 0.0055));
-    if (t >= 0.031) level = Math.max(level, 0.85 * Math.exp(-(t - 0.031) / 0.085));
-    out[i] = Math.tanh(3.2 * edge(band(rnd()))) * level;
-  }
-  return finish(out, rate, 0.9);
-}
-
-function tom(rate: number): Samples {
-  const out = sweep(rate, 0.6, 205, 108, 0.05, 0.17);
-  const rnd = noise(71);
-  const skin = biquad("bandpass", 900, 0.9, rate);
-  for (let i = 0; i < out.length; i++) out[i] = Math.tanh(1.35 * out[i]!) + skin(rnd()) * 0.3 * Math.exp(-i / rate / 0.012);
-  return finish(out, rate, 0.92);
-}
-
-export const DRUM_TONES: Record<DrumId, (rate: number) => Samples> = {
-  kick, snare, clap, tom,
-  hihat_closed: (rate) => hat(rate, 0.12, 0.026),
-  hihat_open: (rate) => hat(rate, 0.62, 0.2),
-};
-
 /** Guarda os sons já calculados. É compartilhado entre o som ao vivo e a exportação. */
 const cache = new Map<string, AudioBuffer>();
 const CACHE_LIMIT = 160;
 
-/** Um som calculado: nota de um instrumento, ou peça da bateria. */
-export type Sound = { tone: ToneId; midi: number; rate: number } | { drum: DrumId; rate: number };
-export const soundKey = (sound: Sound): string => ("drum" in sound ? `${sound.drum}/${sound.rate}` : `${sound.tone}/${sound.midi}/${sound.rate}`);
-export const renderSound = (sound: Sound): Samples => ("drum" in sound ? DRUM_TONES[sound.drum](sound.rate) : TONES[sound.tone](sound.midi, sound.rate));
+/** Um som calculado: nota de um instrumento, ou peça de uma bateria. */
+export type Sound = { tone: ToneId; midi: number; rate: number } | { kit: KitId; drum: DrumId; rate: number };
+export const soundKey = (sound: Sound): string => ("drum" in sound ? `${sound.kit}/${sound.drum}/${sound.rate}` : `${sound.tone}/${sound.midi}/${sound.rate}`);
+export const renderSound = (sound: Sound): Samples => ("drum" in sound ? KITS[sound.kit][sound.drum](sound.rate) : TONES[sound.tone](sound.midi, sound.rate));
 
 export const hasSound = (sound: Sound): boolean => cache.has(soundKey(sound));
 export function storeSound(sound: Sound, samples: Samples): AudioBuffer {

@@ -1,0 +1,10 @@
+{
+  "name": "@songdev/timbres",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@songdev/core": "*",
+    "@songdev/web": "*"
+  }
+}
