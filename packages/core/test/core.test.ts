@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  guessKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
+  guessKey, isInKey, noteLabel, phraseBars, repeatPhrase, SongSchema,
   applyCommand, applyPattern, commit, emptySong, hzToMidi, isAudible, isSongCommand, midiToPitch, parseCommand, pitchToMidi,
   quantizeBeat, redo, snapToKey, startHistory, toolDeclarations, undo, type ApplyContext, type Capture, type Song,
 } from "../src/index.ts";
@@ -191,6 +191,8 @@ describe("tom pelo canto", () => {
     expect(key("C4", "C4", "G4", "G4", "A4", "A4", "G4", "F4", "F4", "E4", "E4", "D4", "D4", "C4")).toEqual({ tonic: "C", mode: "major" });
     expect(key("A3", "C4", "E4", "D4", "C4", "B3", "A3")).toEqual({ tonic: "A", mode: "minor" });
     expect(key("D4", "F4", "A4", "G4", "F4", "E4", "D4")).toEqual({ tonic: "D", mode: "minor" });
+    const short = key("A3", "C4", "E4", "D4")!;
+    expect(["A3", "C4", "E4", "D4"].every((p) => isInKey(pitchToMidi(p)!, short)), "frase curta: o tom contém o que foi cantado").toBe(true);
     expect(key("A3", "E4")).toBeNull();
   });
   it("o primeiro canto define o tom; depois dele, não muda mais", () => {

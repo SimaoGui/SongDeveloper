@@ -56,12 +56,12 @@ export function isInKey(midi: number, key: Key): boolean {
 
 /** Até onde uma sensível cantada em tom menor (o Sol♯ de Lá menor) é intencional, em semitons. */
 const LEADING_TONE_REACH = 0.3;
+const isLeadingTone = (midi: number, key: Key): boolean => key.mode === "minor" && (midi - TONICS.indexOf(key.tonic) + 13) % 12 === 0;
 
 /** Leva uma altura (pode ser fracionária) para a nota mais próxima do tom. */
 export function snapToKey(midi: number, key: Key): number {
   const center = Math.round(midi);
-  const isLeadingTone = key.mode === "minor" && (center - TONICS.indexOf(key.tonic) + 13) % 12 === 0;
-  if (isLeadingTone && Math.abs(midi - center) <= LEADING_TONE_REACH) return center;
+  if (isLeadingTone(center, key) && Math.abs(midi - center) <= LEADING_TONE_REACH) return center;
   let best = center;
   let bestDistance = Infinity;
   for (let candidate = center - 2; candidate <= center + 2; candidate++) {
@@ -95,6 +95,7 @@ export function guessKey(notes: readonly { pitch: string; startBeat: number; bea
   sorted.forEach((n, i) => { weights[classes[i]!]! += Math.min(n.beats, 4); });
   if (new Set(classes).size < 3) return null;
   const total = weights.reduce((a, b) => a + b, 0);
+  const sung = weights.map((w) => w / total);
   // Melodias costumam começar e, mais ainda, terminar na tônica.
   weights[classes[0]!]! += total * 0.1;
   weights[classes.at(-1)!]! += total * 0.2;
@@ -102,8 +103,11 @@ export function guessKey(notes: readonly { pitch: string; startBeat: number; bea
   let best: { key: Key; score: number } | null = null;
   for (const mode of ["major", "minor"] as const) {
     TONICS.forEach((tonic, root) => {
-      const score = correlation(weights, weights.map((_, pc) => PROFILES[mode][(pc - root + 12) % 12]!));
-      if (!best || score > best.score) best = { key: { tonic, mode }, score };
+      const key: Key = { tonic, mode };
+      // Um tom que deixa notas cantadas de fora faria o ajuste ao tom errar essas notas.
+      const outside = sung.reduce((sum, w, pc) => sum + (isInKey(pc, key) || isLeadingTone(pc + 12, key) ? 0 : w), 0);
+      const score = correlation(weights, weights.map((_, pc) => PROFILES[mode][(pc - root + 12) % 12]!)) - outside;
+      if (!best || score > best.score) best = { key, score };
     });
   }
   return best!.key;
