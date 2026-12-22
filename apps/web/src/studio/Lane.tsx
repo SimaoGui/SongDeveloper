@@ -8,6 +8,7 @@ import { FAMILY, FAMILY_ICON } from "../ui/instruments.ts";
 import { Slider } from "../ui/Slider.tsx";
 import { NoteTools } from "./NoteTools.tsx";
 import { DrumGrid, NoteRoll } from "./Roll.tsx";
+import { TimbreSelect } from "./TimbreSelect.tsx";
 import { useLaneNotes } from "./useLaneNotes.ts";
 
 const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -46,6 +47,7 @@ export function Lane({ part }: { part: Part }) {
           <span className="faixa-icone"><Icon name={FAMILY_ICON[family]} size={22} /></span>
           <span className="faixa-titulo"><strong>{part.name}</strong><small>{waiting ? <><span className="so-largo">entra </span>na próxima volta</> : `${INSTRUMENT_LABELS[part.instrument]}${part.muted ? " · mudo" : part.solo ? " · solo" : silent ? " · fora do solo" : ""}`}</small></span>
         </button>
+        <TimbreSelect part={part} />
         {chosen ? <NoteTools pitch={chosen.pitch} actions={actions} only={notes.length === 1} /> : (
           <div className="faixa-controles">
             <button type="button" className="botao pequeno" aria-pressed={part.muted} onClick={() => void mix({ muted: !part.muted })} aria-label={`Silenciar ${part.name}`} title={part.muted ? "Voltar a ouvir" : "Silenciar"}><Icon name={part.muted ? "muted" : "sound"} size={18} /></button>

@@ -4,7 +4,7 @@
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, statSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { chromium } = require("playwright");
@@ -124,6 +124,31 @@ async function studioTest(page) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
+async function timbreTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  await page.fill("#pedido", "Quero um teclado base");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Pausar" }).click();
+  await page.waitForTimeout(3500);
+
+  const [file] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/timbres/harpsichord.bin")),
+    page.getByLabel(/^Timbre de/).selectOption({ label: "cravo" }),
+  ]);
+  check("o arquivo do timbre vem do próprio app", file.ok());
+  let loud = -Infinity;
+  for (let i = 0; i < 20 && loud < -45; i++) { await page.waitForTimeout(100); loud = await page.evaluate(() => window.loudness()); }
+  const [keys] = (await getSong(page)).song.parts;
+  check("escolher o timbre muda a parte", keys.timbre === "harpsichord" && keys.instrument === "electric_piano", `${keys.timbre}`);
+  check("e deixa ouvir, com a música parada", loud > -45, `${loud.toFixed(1)} dB`);
+
+  const [wav] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /WAV/ }).click()]);
+  const { size } = statSync(await wav.path());
+  check("o WAV sai com uma volta inteira", size > 1_000_000, `${size} bytes`);
+}
+
 async function singingTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
@@ -209,7 +234,7 @@ async function main() {
     page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    for (const test of [studioTest, singingTest, correctingTest, recordingTest]) await test(page);
+    for (const test of [studioTest, timbreTest, singingTest, correctingTest, recordingTest]) await test(page);
     check("sem erros no console", problems.length === 0, problems.join(" | "));
   } finally {
     await browser?.close();

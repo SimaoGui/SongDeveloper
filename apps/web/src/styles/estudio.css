@@ -85,6 +85,7 @@
 .faixa-titulo small { font-size: 0.8rem; color: var(--texto-calmo); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .faixa[data-escolhida] .faixa-ficha { background: var(--placa); }
 .faixa[data-escolhida] .faixa-titulo strong { text-decoration: underline; text-decoration-color: var(--cor); text-decoration-thickness: 3px; text-underline-offset: 4px; }
+.timbre select { width: 100%; min-width: 0; min-height: 32px; font-size: 0.9rem; }
 .faixa-controles { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 4px; }
 .faixa-controles .controle { grid-template-columns: minmax(40px, 1fr) 6ch; gap: 8px; padding-inline: 8px 6px; }
 .abrir[aria-expanded="true"] svg { transform: rotate(180deg); }
@@ -180,11 +181,6 @@
 .ajustes header { display: flex; align-items: center; justify-content: space-between; }
 .ajustes h2 { font-size: 1.4rem; }
 .ajustes small { display: block; font-size: 0.9rem; color: var(--texto-calmo); }
-.chave { display: grid; grid-template-columns: auto 1fr; gap: 14px; cursor: pointer; }
-.chave input { appearance: none; width: 46px; height: 26px; margin: 2px 0 0; border-radius: 13px; background: var(--placa-alta); border: 1px solid var(--borda); position: relative; cursor: pointer; }
-.chave input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--texto); transition: translate 0.15s; }
-.chave input:checked { background: var(--voz); }
-.chave input:checked::after { translate: 20px 0; background: var(--tinta); }
 .atraso { display: grid; justify-items: start; gap: 8px; }
 .confirmar p { font-size: 1.1rem; }
 .confirmar-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -221,7 +217,7 @@
   .afinador { display: none; }
   .faixa { grid-template-columns: minmax(0, 1fr); }
   .faixa-ficha { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 12px 2px; }
-  .faixa-controles { grid-template-columns: auto auto 92px auto; }
+  .faixa-controles { grid-area: 1 / 2; grid-template-columns: auto auto 92px auto; }
   .faixa-controles .controle { grid-template-columns: 1fr; }
   .faixa-controles .controle-valor { display: none; }
   .faixa-notas { min-height: 76px; padding-right: 12px; }
