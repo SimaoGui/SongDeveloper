@@ -17,6 +17,8 @@ export class SongStore {
   #saved: Song;
   /** O disco falhou e a versão atual só existe na memória. */
   #unsaved = false;
+  /** Começa no relógio para continuar crescendo depois de reiniciar o servidor. */
+  #revision = Date.now();
 
   private constructor(song: Song, file: string, log: Log) {
     this.#history = startHistory(song);
@@ -35,7 +37,7 @@ export class SongStore {
   get song(): Song { return this.#history.present; }
   view(): SongView {
     const { past, present, future } = this.#history;
-    return { song: present, canUndo: past.length > 0, canRedo: future.length > 0, ...(this.#unsaved && { unsaved: true }) };
+    return { song: present, canUndo: past.length > 0, canRedo: future.length > 0, revision: this.#revision, ...(this.#unsaved && { unsaved: true }) };
   }
 
   /**
@@ -44,11 +46,12 @@ export class SongStore {
    */
   async update<T>(change: (history: SongHistory) => { history: SongHistory; result: T }): Promise<{ result: T; view: SongView }> {
     const { history, result } = change(this.#history);
+    if (history !== this.#history) this.#revision++;
     this.#history = history;
     // A resposta mostra esta mudança, mesmo que outra entre enquanto o disco grava.
-    const { song, canUndo, canRedo } = this.view();
+    const { unsaved: _, ...view } = this.view();
     await this.flush();
-    return { result, view: { song, canUndo, canRedo, ...(this.#unsaved && { unsaved: true }) } };
+    return { result, view: { ...view, ...(this.#unsaved && { unsaved: true }) } };
   }
 
   /** Espera a versão mais recente chegar ao disco. */

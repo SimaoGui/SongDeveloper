@@ -41,12 +41,12 @@ describe("pedido da pessoa", () => {
     const store = await openStore();
     const brain = fakeBrain(
       { calls: [call("transport", { action: "restart" })] },
-      { calls: [call("ask_user", { question: "Pode cantar o baixo?", needs_capture: true })] },
+      { calls: [call("ask_user", { question: "Pode cantar o baixo?", needs_capture: "melody" })] },
       { calls: [call("ask_user", { question: "Qual teclado?" })] },
     );
     const request = { text: "x", context };
     expect(await runTurn({ brain, store }, request)).toMatchObject({ transport: "restart", canUndo: false, say: "Voltei para o começo." });
-    expect(await runTurn({ brain, store }, request)).toMatchObject({ question: "Pode cantar o baixo?", say: "Pode cantar o baixo?", needsCapture: true, canUndo: false });
+    expect(await runTurn({ brain, store }, request)).toMatchObject({ question: "Pode cantar o baixo?", say: "Pode cantar o baixo?", needsCapture: "melody", canUndo: false });
     const plain = await runTurn({ brain, store }, request);
     expect(plain.question).toBe("Qual teclado?");
     expect(plain.needsCapture).toBeUndefined();
@@ -93,7 +93,7 @@ describe("falta cantar", () => {
   const drums = call("add_part", { name: "bateria", instrument: "drum_kit", events_from: "written", hits: [{ drum: "kick", startBeat: 0 }] });
   const quieter = call("mix_part", { part_id: "bateria", volume_change_db: -5 });
   const sungBass = call("add_part", { name: "baixo", instrument: "bass_electric", events_from: "captured" });
-  const asks = call("ask_user", { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: true });
+  const asks = call("ask_user", { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: "melody" });
   const withDrums = async () => {
     const store = await openStore();
     await runCommand({ brain: fakeBrain(), store }, drums);
@@ -106,7 +106,7 @@ describe("falta cantar", () => {
     const before = store.view();
     const brain = fakeBrain({ calls: [quieter, call("transport", { action: "play" }), call("ask_user", { question: "Mais alguma coisa?" }), asks], usage }, { calls: [quieter, sungBass] });
     const r = await runTurn({ brain, store }, { text, context });
-    expect(r).toMatchObject({ ...before, needsCapture: true, question: "Aperte “Cantar” e mostre o baixo.", say: "Aperte “Cantar” e mostre o baixo.", usage });
+    expect(r).toMatchObject({ ...before, needsCapture: "melody", question: "Aperte “Cantar” e mostre o baixo.", say: "Aperte “Cantar” e mostre o baixo.", usage });
     expect(r.actions).toEqual([{ ...asks, ok: true, message: "Aperte “Cantar” e mostre o baixo." }]);
     expect(r.transport).toBeUndefined();
     expect(store.view()).toEqual(before);
@@ -120,7 +120,7 @@ describe("falta cantar", () => {
     const store = await withDrums();
     const before = store.view();
     const r = await runTurn({ brain: fakeBrain({ calls: [quieter, bass("pad"), sungBass] }, { calls: [asks] }), store }, { text, context });
-    expect(r).toMatchObject({ needsCapture: true, actions: [{ tool: "ask_user" }] });
+    expect(r).toMatchObject({ needsCapture: "melody", actions: [{ tool: "ask_user" }] });
     expect(store.view()).toEqual(before);
     expect(store.reservedIds.size).toBe(0);
   });
@@ -128,7 +128,7 @@ describe("falta cantar", () => {
   it("vale também no modo sem chave", async () => {
     const store = await withDrums();
     const deps = { brain: new OfflineBrain(), store };
-    expect(await runTurn(deps, { text, context })).toMatchObject({ needsCapture: true, song: { parts: [{ volumeDb: -6 }] } });
+    expect(await runTurn(deps, { text, context })).toMatchObject({ needsCapture: "melody", song: { parts: [{ volumeDb: -6 }] } });
     expect((await runTurn(deps, { text, context, capture: sung })).song.parts).toMatchObject([{ volumeDb: -11 }, { source: "canto" }]);
   });
 
@@ -203,8 +203,8 @@ describe("segunda tentativa", () => {
   it("vira pergunta quando o modelo desiste, e aceita a primeira parte se a segunda chamada cair", async () => {
     const store = await openStore();
     const captured = call("add_part", { name: "baixo", instrument: "bass_electric", events_from: "captured" });
-    const asks = fakeBrain({ calls: [captured] }, { calls: [call("ask_user", { question: "Pode cantar?", needs_capture: true })] });
-    expect(await runTurn({ brain: asks, store }, { text: "assim", context })).toMatchObject({ needsCapture: true, say: "Pode cantar?", song: { parts: [] } });
+    const asks = fakeBrain({ calls: [captured] }, { calls: [call("ask_user", { question: "Pode cantar?", needs_capture: "melody" })] });
+    expect(await runTurn({ brain: asks, store }, { text: "assim", context })).toMatchObject({ needsCapture: "melody", say: "Pode cantar?", song: { parts: [] } });
 
     const logs: string[] = [];
     const drops = fakeBrain({ calls: [bass(), captured] }, () => { throw new BrainError("Demorou", 504); });

@@ -23,7 +23,7 @@ describe("rotas", () => {
   it("GET /api/health e GET /api/song", async () => {
     const offline = await setup();
     expect(await (await offline.app.request("/api/health")).json()).toEqual({ ok: true, brain: "offline", model: null });
-    expect(await (await offline.app.request("/api/song")).json()).toEqual({ song: offline.store.song, canUndo: false, canRedo: false });
+    expect(await (await offline.app.request("/api/song")).json()).toEqual({ song: offline.store.song, canUndo: false, canRedo: false, revision: expect.any(Number) });
     const helium = await setup(fakeBrain());
     expect(await (await helium.app.request("/api/health")).json()).toEqual({ ok: true, brain: "helium", model: "falso" });
   });

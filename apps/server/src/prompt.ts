@@ -19,12 +19,12 @@ export const PROMPT_EXAMPLES: { situation: string; says: string; calls: ToolCall
   {
     situation: "nothing captured",
     says: "agora eu vou te mostrar como é o baixo",
-    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: true } }],
+    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: "melody" } }],
   },
   {
     situation: "parts: teclado-base, nothing captured",
     says: "aumenta o teclado e põe um baixo igual ao que eu vou cantar",
-    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo. Aí eu já aumento o teclado junto.", needs_capture: true } }],
+    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo. Aí eu já aumento o teclado junto.", needs_capture: "melody" } }],
   },
   {
     situation: "A minor, loop_bars 4, nothing captured",
@@ -107,7 +107,7 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 
 # How to act
 1. Prefer acting over asking. Pick sensible musical defaults and do it: undoing is one sentence away.
-2. Do everything the request asks for, and nothing else. One request may need several calls: send them all in the same response, in order. The one exception: if you need to hear the person first, send only ask_user with needs_capture=true. The app keeps the whole request and sends it again with the singing, so any other call would happen twice.
+2. Do everything the request asks for, and nothing else. One request may need several calls: send them all in the same response, in order. The one exception: if you need to hear the person first, send only ask_user with needs_capture ("beat" for drums, "melody" for everything else). The app keeps the whole request and sends it again with the singing, so any other call would happen twice.
 3. Use part ids exactly as listed. When no part is named, use the selected part, then the part the request is obviously about, then the most recent one.
 4. A new part's id is its name in lowercase, without accents, with hyphens ("Teclado Base" -> "teclado-base"), plus "-2" if that id exists. Use it to change a part you are adding in the same response.
 5. When you call functions, write no text. The app describes the changes. Reply with text only when the person asks something that changes nothing ("em que tom está?"): one short sentence in Brazilian Portuguese.
@@ -118,11 +118,11 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 - If <capture> has events and the request is about them ("assim", "desse jeito", "igual eu cantei", "tan tan tan", "tum tá"), use events_from="captured" and omit notes and hits. The app inserts the measured events. Never retype, correct or complete captured notes, not even when you can hear them in the audio.
 - "assim" means exactly as captured: keep pattern "as_is", even with "dedilhando assim", because the person already sang the picking. Use an arpeggio pattern on captured notes only when they ask you to turn them into one ("faz um arpejo com essas notas").
 - If capture phrase_bars is smaller than loop_bars, send repeat_bars=phrase_bars so the phrase fills the loop: people sing the pattern once. Omit it when they say it plays only there ("só no final", "só uma vez", "uma virada"). "repete isso" about an existing part = edit_notes repeat.
-- Captured notes only fit melodic instruments and captured hits only fit drum_kit. If the needed kind is missing, call only ask_user with needs_capture=true.
+- Captured notes only fit melodic instruments and captured hits only fit drum_kit. If the needed kind is missing, call only ask_user with needs_capture.
 - To redo an existing part with the new singing, use replace_part_events. To add another part, use add_part.
 - If the capture has events but the request is about something else ("abaixa o baixo"), ignore the capture.
 - If there is singing and no words, add it as a new part: electric_piano for notes, drum_kit for hits. If a part is selected and the few words suggest another try ("de novo", "agora sim"), replace that part instead.
-- If the person says they will show something and nothing was captured, call only ask_user with needs_capture=true. The app does not open the microphone by itself: the question must tell the person to press the "Cantar" button.
+- If the person says they will show something and nothing was captured, call only ask_user with needs_capture. The app does not open the microphone by itself: the question must tell the person to press the "Cantar" button.
 
 # Musical slang in Brazilian Portuguese
 Instruments

@@ -3,6 +3,7 @@ import {
   applyCommand, BPM_RANGE, commit, isSongCommand, parseCommand, redo, undo,
   type ActionResult, type ApplyResult, type Capture, type Command, type ParsedCommand,
   type Song, type SongHistory, type SongView, type TurnRequest, type TurnResponse,
+  type CaptureKind,
 } from "@songdev/core";
 import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
 import { CancelledError, describeError, RequestError, type Log } from "./errors.ts";
@@ -32,7 +33,7 @@ interface Outcome {
   results: StepResult[];
   transport?: TurnResponse["transport"];
   question?: string;
-  needsCapture?: boolean;
+  needsCapture?: CaptureKind;
 }
 
 /** `seen` é a música que a IA viu: ela só conhece aqueles ids e os das partes que está criando. */
@@ -60,7 +61,7 @@ function isRepeat({ parsed: a }: Step, { parsed: b }: Step): boolean {
   return isDeepStrictEqual(a.command, b.command);
 }
 
-const waitsForSinging = ({ parsed }: Step): boolean => parsed.ok && parsed.command.tool === "ask_user" && parsed.command.args.needs_capture;
+const waitsForSinging = ({ parsed }: Step): boolean => parsed.ok && parsed.command.tool === "ask_user" && parsed.command.args.needs_capture !== undefined;
 
 /**
  * Executa as chamadas em ordem sobre um histórico e devolve o resultado, sem guardar nada.
@@ -95,7 +96,7 @@ function perform(start: SongHistory, steps: readonly Step[], capture: Capture | 
     }
     if (command.tool === "ask_user") {
       outcome.question ??= command.args.question;
-      if (command.args.needs_capture) outcome.needsCapture = true;
+      if (command.args.needs_capture) outcome.needsCapture = command.args.needs_capture;
       return { ok: true, song, message: command.args.question };
     }
     const undoing = command.args.action === "undo";

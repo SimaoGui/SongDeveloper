@@ -23,10 +23,10 @@ describe("instruções do Helium", () => {
   });
 
   it("nos exemplos em que falta o canto, só pergunta e diz qual botão apertar", () => {
-    const asking = PROMPT_EXAMPLES.filter((e) => e.calls.some((c) => (c.args as { needs_capture?: boolean }).needs_capture));
+    const asking = PROMPT_EXAMPLES.filter((e) => e.calls.some((c) => (c.args as { needs_capture?: string }).needs_capture));
     expect(asking.length).toBeGreaterThanOrEqual(2);
     for (const { calls } of asking) expect(calls).toMatchObject([{ tool: "ask_user", args: { question: expect.stringContaining("Aperte “Cantar”") } }]);
-    expect(SYSTEM_PROMPT).toContain("send only ask_user with needs_capture=true");
+    expect(SYSTEM_PROMPT).toContain("send only ask_user with needs_capture");
   });
 
   it("explica tom definido, repetição e som de sintetizador no baixo", () => {

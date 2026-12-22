@@ -133,9 +133,10 @@ describe("canto no modo sem chave", () => {
 
   it("pede só o canto, e diz qual botão apertar, quando a pessoa quer mostrar", async () => {
     for (const text of ["um teclado base, com arpejo, dedilhando assim", "uma bateria assim: tum tá tum", "vou cantar um baixo", "abaixa a bateria e coloca um baixo assim", "tira o teclado e refaz o baixo assim"]) {
-      expect((await decide(text)).calls).toMatchObject([{ tool: "ask_user", args: { question: expect.stringContaining("Aperte “Cantar”"), needs_capture: true } }]);
+      const needs_capture = text.startsWith("uma bateria") ? "beat" : "melody";
+      expect((await decide(text)).calls).toMatchObject([{ tool: "ask_user", args: { question: expect.stringContaining("Aperte “Cantar”"), needs_capture } }]);
     }
-    expect((await decide("uma bateria assim", undefined, { capture: sung })).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: true } }]);
+    expect((await decide("uma bateria assim", undefined, { capture: sung })).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: "beat" } }]);
   });
 
   it("áudio sem texto pede a chave, em uma frase", async () => {

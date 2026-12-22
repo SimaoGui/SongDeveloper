@@ -189,8 +189,8 @@ const REQUESTS: [phrase: string, options: RequestOptions, ...accept: Accept[]][]
   ["Apaga o baixo de vez, não quero mais ele.", SONG, { tool: "remove_part", args: { part_id: "baixo" } }],
 
   // Falta informação: perguntar em vez de adivinhar
-  ["Quero um teclado fazendo assim, ó.", EMPTY, { tool: "ask_user", args: { question: "Como é o teclado? Cante para mim.", needs_capture: true } }],
-  ["Bateria desse jeito aqui.", EMPTY, { tool: "ask_user", args: { question: "Como é a batida? Faça com a boca.", needs_capture: true } }],
+  ["Quero um teclado fazendo assim, ó.", EMPTY, { tool: "ask_user", args: { question: "Como é o teclado? Cante para mim.", needs_capture: "melody" } }],
+  ["Bateria desse jeito aqui.", EMPTY, { tool: "ask_user", args: { question: "Como é a batida? Faça com a boca.", needs_capture: "beat" } }],
   ["Muda aquela nota lá.", SONG, { tool: "ask_user", args: { question: "Qual nota, e de qual instrumento?" } }],
 ];
 

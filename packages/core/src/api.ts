@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CaptureKind } from "./commands.ts";
 import { HitSchema, MAX_EVENTS_PER_PART, NoteSchema, type Song } from "./song.ts";
 
 /** Contrato HTTP entre navegador e servidor. Todas as rotas ficam em /api. */
@@ -26,6 +27,8 @@ export interface SongView {
   song: Song;
   canUndo: boolean;
   canRedo: boolean;
+  /** Cresce a cada mudança. A tela ignora respostas com número menor que o que já mostra. */
+  revision: number;
   /** Presente quando a última mudança não pôde ser gravada no disco. A tela avisa a pessoa. */
   unsaved?: true;
 }
@@ -38,7 +41,7 @@ export interface TurnResponse extends SongView {
    * A pessoa disse "assim", mas ainda não cantou. A tela guarda o pedido e o reenvia inteiro com o canto,
    * por isso nada do pedido é aplicado nesta resposta.
    */
-  needsCapture?: boolean;
+  needsCapture?: CaptureKind;
   /** Frase curta em português para mostrar à pessoa. */
   say: string;
   brain: BrainKind;

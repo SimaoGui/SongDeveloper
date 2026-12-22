@@ -8,12 +8,22 @@ import { bass, breakDisk, call, songWith, sung, temporaryDir } from "./helpers.t
 const set = (store: SongStore, song: Song) => store.update((h) => ({ history: commit(h, song), result: null }));
 
 describe("música salva", () => {
+  it("numera as mudanças, para a tela descartar respostas atrasadas", async () => {
+    const dir = await temporaryDir();
+    const store = await SongStore.open({ dir });
+    const before = store.view().revision;
+    await set(store, { ...emptySong(), bpm: 90 });
+    expect(store.view().revision).toBe(before + 1);
+    await store.update((history) => ({ history, result: null }));
+    expect(store.view().revision).toBe(before + 1);
+  });
+
   it("volta igual depois de reiniciar, sem deixar arquivo temporário", async () => {
     const dir = await temporaryDir();
     const song = songWith([call("add_part", { name: "teclado", instrument: "piano", events_from: "captured" }), bass()], emptySong(), sung);
     await set(await SongStore.open({ dir }), song);
     const reopened = await SongStore.open({ dir });
-    expect(reopened.view()).toEqual({ song, canUndo: false, canRedo: false });
+    expect(reopened.view()).toEqual({ song, canUndo: false, canRedo: false, revision: expect.any(Number) });
     expect(await readdir(dir)).toEqual(["song.json"]);
   });
 
@@ -66,6 +76,6 @@ describe("música salva", () => {
     await breakDisk(dir);
     await set(store, { ...emptySong(), bpm: 70 });
     const { view } = await store.update((h) => ({ history: undo(h)!, result: null }));
-    expect(view).toEqual({ song: emptySong(), canUndo: false, canRedo: true });
+    expect(view).toEqual({ song: emptySong(), canUndo: false, canRedo: true, revision: expect.any(Number) });
   });
 });

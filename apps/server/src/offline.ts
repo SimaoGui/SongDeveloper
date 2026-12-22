@@ -440,7 +440,7 @@ class Reader {
     this.#again = undefined;
     if (captured === 0 && SHOWN.test(this.#text)) {
       const question = drums ? "Aperte “Cantar” e mostre a batida com a boca." : `Aperte “Cantar” e mostre a parte: ${name}.`;
-      return [{ tool: "ask_user", args: { question, needs_capture: true } }];
+      return [{ tool: "ask_user", args: { question, needs_capture: drums ? "beat" : "melody" } }];
     }
     let label = /\bbase\b/.test(this.#text) && !drums ? `${name} base` : name;
     const same = this.#parts.filter((p) => plain(p.name).startsWith(plain(label))).length;
@@ -465,7 +465,7 @@ class Reader {
     const { capture } = this.#input;
     const captured = part.instrument === "drum_kit" ? capture?.hits.length : capture?.notes.length;
     if (captured) return { tool: "replace_part_events", args: { part_id: part.id, events_from: "captured", ...this.#fill(part.instrument === "drum_kit") } };
-    if (SHOWN.test(this.#text)) return { tool: "ask_user", args: { question: `Aperte “Cantar” e mostre como fica: ${part.name}.`, needs_capture: true } };
+    if (SHOWN.test(this.#text)) return { tool: "ask_user", args: { question: `Aperte “Cantar” e mostre como fica: ${part.name}.`, needs_capture: part.instrument === "drum_kit" ? "beat" : "melody" } };
     // A harmonia vem das outras partes, não da que vai sair.
     const others = { ...this.#song, parts: this.#song.parts.filter((p) => p.id !== part.id) };
     const { notes, hits } = arrange(part.instrument, others, this.#text);

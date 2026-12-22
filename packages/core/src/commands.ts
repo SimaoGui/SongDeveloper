@@ -6,6 +6,9 @@ import { BPM_RANGE, DRUMS, HitSchema, INSTRUMENTS, KeySchema, NoteSchema } from 
  * por isso está em inglês; os textos mostrados à pessoa ficam em apply.ts, em português.
  */
 export const PATTERNS = ["as_is", "arpeggio_up", "arpeggio_down", "arpeggio_updown", "block_chords"] as const;
+/** O que a pessoa vai gravar: uma melodia cantada ou uma batida com a boca. */
+export const CAPTURE_KINDS = ["melody", "beat"] as const;
+export type CaptureKind = (typeof CAPTURE_KINDS)[number];
 export type Pattern = (typeof PATTERNS)[number];
 const partId = z.string().min(1).describe("Id of an existing part, exactly as listed in the song state.");
 const stepBeats = z.number().min(0.125).max(4);
@@ -85,8 +88,8 @@ const TOOL_SPECS = {
   history: { description: "Undo or redo the last change.", schema: z.object({ action: z.enum(["undo", "redo"]) }) },
   ask_user: {
     description:
-      "Ask one short question in Brazilian Portuguese, only when acting on a guess would likely be wrong. If the person says they will show the part ('assim', 'desse jeito') but nothing was captured, call this with needs_capture=true and invite them to sing.",
-    schema: z.object({ question: z.string().min(1).max(200), needs_capture: z.boolean().default(false) }),
+      "Ask one short question in Brazilian Portuguese, only when acting on a guess would likely be wrong. If the person says they will show the part ('assim', 'desse jeito') but nothing was captured, send needs_capture and invite them to show it.",
+    schema: z.object({ question: z.string().min(1).max(200), needs_capture: z.enum(CAPTURE_KINDS).optional().describe("What the person should record next: melody for notes, beat for drums made with the mouth.") }),
   },
 } as const;
 
