@@ -95,7 +95,7 @@ flowchart LR
 
 O caminho destacado trabalha só com notas, por isso responde rápido e custa apenas a chamada ao Helium. O caminho tracejado é opcional: envia a mix instrumental ao Lyria 4 e guarda o resultado como uma versão nova.
 
-A reprodução usa o [Tone.js](https://github.com/Tonejs/Tone.js), que cuida de tempo e loop, e o [smplr](https://npmjs.org/package/smplr), que traz pianos, teclados elétricos e baterias prontos. Os dois têm licença MIT.
+A reprodução usa um motor próprio sobre o Web Audio do navegador, que cuida de tempo e loop e gera os sons. O [smplr](https://npmjs.org/package/smplr), de código aberto, acrescenta sons gravados de piano, teclado elétrico, cordas e baixo como opção.
 
 Funções que o Helium pode chamar:
 
@@ -147,6 +147,12 @@ A Fase 0 vem antes de qualquer tela, porque decide se a voz vira nota com precis
 | 4. Acabamento com Lyria 4 | Troca de som, camada nova, limite de gasto | A música não para durante a geração, e uma falha mantém a versão atual |
 | 5. Mãos livres, em dupla | Microfone aberto com [Gemini 4 Live](https://straitly.ai/news/gemini-4-live) e separação automática entre fala e canto | Duas pessoas montam uma música sem tocar no computador, como no vídeo |
 
+Andamento em 22 de dezembro de 2026:
+
+- **Fase 0:** a página de gravação e o avaliador estão prontos. Faltam a chave do Gemini e as gravações de voz. Em um teste com cantores profissionais, o detector acertou 92% a 93% dos nomes de nota no conjunto todo, mas só 81% na única música do teste. A meta é 90%.
+- **Fase 1:** pronta para uso, com dez instrumentos. A sincronia por 10 minutos foi verificada em simulação, não em uso contínuo.
+- **Fase 2:** cantar, fazer a batida com a boca, corrigir notas e desfazer já funcionam em primeira versão. Falar com o Helium espera a chave.
+
 A Fase 2 já entrega a experiência principal do vídeo. A Fase 5 cumpre o objetivo “apenas por voz” por completo, e fica no fim porque microfone aberto exige lidar com eco, conversa que não é pedido e duas vozes ao mesmo tempo.
 
 Dois projetos abertos servem de referência. O [helium-3d-composer-studio](https://github.com/DingoOz/helium-3d-composer-studio) recria a demonstração do Google e mostra como organizar as funções, mas se declara uma versão alfa inicial. O [Humbox](https://github.com/llamaboi55/humbox) transforma canto e batida em instrumentos no navegador, sem IA de linguagem.
@@ -155,11 +161,11 @@ O fluxo infinito gerado por IA fica fora do plano. A alternativa aberta do Googl
 
 ## Custos e riscos
 
-Uma sessão de 30 minutos custa cerca de US$ 1,09, ou US$ 0,59 sem o acabamento. Captar notas e tocar instrumentos não custa nada, porque roda no navegador.
+Uma sessão de 30 minutos custa cerca de US$ 1,32, ou US$ 0,82 sem o acabamento. Captar notas e tocar instrumentos não custa nada, porque roda no navegador.
 
 | Item | Preço | Uso estimado na sessão | Custo |
 | --- | --- | --- | --- |
-| [Gemini Helium](https://aistudio.google.com/docs/pricing) | US$ 1,50 por milhão de tokens de entrada e US$ 7,50 de saída | 60 pedidos, com 4.000 tokens de entrada e 500 de saída cada | US$ 0,59 |
+| [Gemini Helium](https://aistudio.google.com/docs/pricing) | US$ 1,50 por milhão de tokens de entrada e US$ 7,50 de saída | 60 pedidos, com 6.600 tokens de entrada e 500 de saída cada | US$ 0,82 |
 | [Lyria 4](https://aistudio.google.com/docs/models/lyria-4) | US$ 0,10 por geração ou edição, sem camada gratuita | 5 acabamentos | US$ 0,50 |
 
 O Helium tem camada gratuita, suficiente para começar os testes. Nela, o Google [pode usar o conteúdo enviado para melhorar seus produtos](https://ai.google.dev/gemini-api/terms).
@@ -180,7 +186,7 @@ Sobre uso comercial, o Google [não reivindica a propriedade do que é gerado](h
 
 - **Produto:** decidido em 22 de dezembro de 2026, editor de músicas por voz, montado instrumento por instrumento como no vídeo.
 - **Lyria 4:** entra no acabamento, e não na criação de cada parte, porque não responde na hora.
-- **Backend:** em aberto, TypeScript (recomendado) ou Rust. Rust continua possível, com as chamadas ao Gemini escritas à mão.
+- **Backend:** TypeScript, como o plano recomendava.
 - **Uso:** em aberto, pessoal ou comercial. A resposta define o cuidado com a licença dos instrumentos e a necessidade de consultar um advogado sobre direitos.
 
 ## Fontes
@@ -196,5 +202,5 @@ Consultadas em 22 de dezembro de 2026:
 - [Gemini 4 Live: preço e limites](https://straitly.ai/news/gemini-4-live) (terceiro)
 - [Comparativo de detectores de altura no navegador](https://github.com/Marcowich0/OpenStar/issues/5) e [teste com 19 detectores](https://github.com/lars76/pitch-benchmark) (comunidade)
 - [Beatboxing to MIDI](https://github.com/Frozen-In-Flames/beatboxing-to-midi) e [Humbox](https://github.com/llamaboi55/humbox) (código aberto, números declarados pelos autores)
-- [Tone.js](https://github.com/Tonejs/Tone.js) e [smplr](https://npmjs.org/package/smplr) (código aberto)
+- [smplr](https://npmjs.org/package/smplr) (código aberto)
 - [Instalação do Magenta RealTime](https://magenta.github.io/magenta-realtime/installation.html) (Google)
