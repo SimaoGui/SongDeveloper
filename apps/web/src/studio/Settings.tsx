@@ -36,7 +36,7 @@ export function Settings({ ref }: { ref: RefObject<HTMLDialogElement | null> }) 
           <button type="button" className="botao com-texto" disabled={test.running} onClick={() => void measure()}>Medir sozinho</button>
           <small role="status">{test.text ?? "Tire o fone e deixe o som sair pelas caixas: o microfone ouve quatro cliques."}</small>
         </div>
-        <small className="creditos">
+        <small>
           Instrumentos gravados: <a href={`${import.meta.env.BASE_URL}timbres/CREDITOS.txt`} target="_blank" rel="noreferrer">FluidR3 GM</a>, de Frank Wen,
           em MP3 por Benjamin Gleitzman. Licença <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noreferrer">CC BY 3.0</a>, com adaptações.
         </small>

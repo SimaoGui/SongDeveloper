@@ -48,10 +48,8 @@ async function prepare({ sound, recording }: Need): Promise<void> {
   if (recordedNote(timbre, midi, rate)) return;
   const slow = sound && setTimeout(() => void compute(sound), SPARE_AFTER_MS);
   try { await prepareRecorded(timbre, midi, rate); }
-  catch (error) {
-    console.warn("timbre", error);
-    if (sound) await compute(sound);
-  } finally { clearTimeout(slow); }
+  catch { if (sound) await compute(sound); }
+  finally { clearTimeout(slow); }
 }
 
 export const prepareSounds = async (needs: readonly Need[]): Promise<void> => { await Promise.all(needs.map(prepare)); };

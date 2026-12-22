@@ -26,12 +26,12 @@ function fetchPack(timbre: TimbreId): Promise<Pack> {
       return pack;
     })());
     // A falha não fica guardada: o próximo pedido tenta de novo.
-    file.catch(() => files.delete(timbre));
+    file.catch((error: unknown) => { files.delete(timbre); console.warn(`timbre ${timbre}`, error); });
   }
   return file;
 }
 
-/** Deixa pronta a gravação mais próxima da nota. Rejeita se o arquivo não puder ser lido. */
+/** Deixa pronta a gravação mais próxima da nota. Rejeita se não der, e quem toca usa o sintetizador. */
 export async function prepareRecorded(timbre: TimbreId, midi: number, rate: number): Promise<void> {
   const { notes, held } = await fetchPack(timbre);
   const { audio, ...recording } = nearest(notes, midi);
