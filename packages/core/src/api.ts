@@ -18,8 +18,8 @@ export const TurnRequestSchema = z.object({
 }).refine((r) => r.text || r.audio, "envie texto ou áudio");
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
-/** POST /api/command: um comando vindo de um botão da tela. Não passa pelo Helium. Responde TurnResponse. */
-export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown() });
+/** POST /api/command: um comando vindo de um botão da tela, com o canto se ele o usar. Não passa pelo Helium. Responde TurnResponse. */
+export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown(), capture: CaptureSchema.optional() });
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
 
 export interface ActionResult { tool: string; args: unknown; ok: boolean; message: string }

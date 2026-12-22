@@ -45,6 +45,9 @@ describe("rotas", () => {
     expect(await (await post("/api/command", call("set_song", { bpm: 128 }))).json()).toMatchObject({ song: { bpm: 128 }, canUndo: true, say: "Mudei: andamento em 128 BPM." });
     expect(await (await post("/api/command", call("transport", { action: "play" }))).json()).toMatchObject({ transport: "play", song: { bpm: 128 } });
     expect(await (await post("/api/command", call("history", { action: "undo" }))).json()).toMatchObject({ song: { bpm: 110 }, canRedo: true });
+    const capture = { notes: [{ pitch: "A3", startBeat: 0, beats: 1, velocity: 0.8, sungHz: 221 }], hits: [] };
+    const sung = await post("/api/command", { ...call("add_part", { name: "teclado", instrument: "electric_piano", events_from: "captured" }), capture });
+    expect(await sung.json()).toMatchObject({ song: { parts: [{ name: "teclado", source: "canto", notes: [{ pitch: "A3", sungHz: 221 }] }] } });
     const before = store.song;
     const invalid = await post("/api/command", call("set_song", { bpm: 5000 }));
     expect([invalid.status, await error(invalid)]).toEqual([400, "O andamento precisa ficar entre 50 e 220 BPM."]);

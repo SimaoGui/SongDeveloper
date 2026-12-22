@@ -171,8 +171,7 @@ export async function finishSinging(): Promise<void> {
   startedMusic = false;
   if (!wasPlaying) { engine.pause(); engine.rewind(); }
   const recording = await take.finish(from, until);
-  const { singMode, strength } = useSettings.getState();
-  const measured = await measure(recording, singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying, strength, fromFirst: false });
+  const measured = await measure(recording, useSettings.getState().singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying });
   if (!isTurn(turn)) return;
   set({ step: "idle", take: measured, picked: null });
   if (!measured || isEmptyCapture(measured.capture)) return;

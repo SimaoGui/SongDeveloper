@@ -1,5 +1,6 @@
+import type { Key } from "@songdev/core";
 import type { DrumProfile, Recording } from "@songdev/listen";
-import { listen, type Heard, type SingMode } from "./analyse.ts";
+import { listen, type Heard, type Placing, type SingMode } from "./analyse.ts";
 import type { ListenJob, ListenReply } from "./listen.worker.ts";
 
 /** Um minuto de canto em um computador lento leva uns 12 s. Passou disto, algo travou. */
@@ -37,16 +38,16 @@ export class Listener {
     } catch { this.#broken = true; }
   }
 
-  async hear(recording: Recording, mode: SingMode, profile?: DrumProfile): Promise<Heard> {
+  async hear(recording: Recording, mode: SingMode, placing: Placing, key: Key | null, profile?: DrumProfile): Promise<Heard> {
     this.warm();
-    try { return await this.#ask(recording, mode, profile); }
+    try { return await this.#ask({ mode, placing, key, profile }, recording); }
     catch (error) {
       if (!(error instanceof WorkerLost)) throw error;
-      return this.direct(recording, mode, profile);
+      return this.direct(recording, mode, placing, key, profile);
     }
   }
 
-  #ask(recording: Recording, mode: SingMode, profile: DrumProfile | undefined): Promise<Heard> {
+  #ask(job: Omit<ListenJob, "id" | "recording">, recording: Recording): Promise<Heard> {
     const worker = this.#worker;
     if (!worker) return Promise.reject(new WorkerLost());
     const id = ++this.#count;
@@ -56,7 +57,7 @@ export class Listener {
       const timer = setTimeout(() => this.#drop(new Error("o detector não respondeu")), PATIENCE_MS);
       const settle = () => clearTimeout(timer);
       this.#waiting.set(id, { done: (heard) => { settle(); resolve(heard); }, failed: (error) => { settle(); reject(error); } });
-      worker.postMessage({ id, mode, profile, recording: { ...recording, samples } } satisfies ListenJob, [samples.buffer]);
+      worker.postMessage({ ...job, id, recording: { ...recording, samples } } satisfies ListenJob, [samples.buffer]);
     });
   }
 

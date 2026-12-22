@@ -1,8 +1,9 @@
 import { keyLabel } from "@songdev/core";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { HELPS } from "../mic/analyse.ts";
 import { ask } from "../state/request.ts";
 import { useStudio } from "../state/studio.ts";
-import { deletePicked, discardTake, extendLoop, pickNote, refit, remeasure, replayTake, shiftPicked, takePastLoop, undoCorrections } from "../state/take.ts";
+import { deletePicked, discardTake, extendLoop, pickNote, remeasure, replayTake, setHelp, setStrength, shiftPicked, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
 import { startSinging } from "../state/voice.ts";
 import { isEmptyCapture, useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
@@ -95,17 +96,17 @@ function PastLoop({ take, busy }: { take: SungTake; busy: boolean }) {
 }
 
 function Adjust({ id, take, busy, children }: { id: string; take: SungTake; busy: boolean; children: ReactNode }) {
-  const { fit, key } = take;
+  const { fit } = take;
   return (
     <div className="conferir-ajustar" id={id}>
       <fieldset className="opcoes" disabled={busy}>
         <legend>Tempo</legend>
         {FIRMNESS.map(({ label, value }) => (
-          <label key={label}><input type="radio" name="firmeza" checked={Math.abs(fit.strength - value) < 0.13} onChange={() => refit({ strength: value })} /><span>{label}</span></label>
+          <label key={label}><input type="radio" name="firmeza" checked={Math.abs(fit.strength - value) < 0.13} onChange={() => setStrength(value)} /><span>{label}</span></label>
         ))}
       </fieldset>
-      <label className="marcar"><input type="checkbox" checked={fit.fromFirst} disabled={busy} onChange={(e) => refit({ fromFirst: e.target.checked })} />Começar no tempo 1</label>
-      {key && <label className="marcar"><input type="checkbox" checked={fit.key !== null} disabled={busy} onChange={(e) => refit({ key: e.target.checked ? key : null })} />Ajustar a {keyLabel(key)}</label>}
+      <label className="marcar"><input type="checkbox" checked={fit.fromFirst} disabled={busy} onChange={(e) => startOnOne(e.target.checked)} />Começar no tempo 1</label>
+      {take.heard.mode === "melodia" && <select value={fit.help} disabled={busy} onChange={(e) => setHelp(HELPS.find((help) => help === e.target.value)!)}>{HELPS.map((help) => <option key={help}>{help}</option>)}</select>}
       {children}
     </div>
   );

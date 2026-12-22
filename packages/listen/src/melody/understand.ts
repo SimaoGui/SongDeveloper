@@ -36,11 +36,7 @@ export interface ReadNote {
   /** Outras alturas possíveis, da mais para a menos provável. */
   others: number[];
 }
-export interface Reading {
-  notes: ReadNote[];
-  /** Andamento em que a pessoa cantou. */
-  bpm: number;
-}
+export type Reading = ReadNote[];
 
 const STEPS_PER_BAR = 16;
 
@@ -82,6 +78,8 @@ const MAX_FRAGMENTS_IN_ROW = 4;
 const TWINS = 2;
 /** No lugar do passo: o som não é nota, ou a melodia só começa agora. */
 const FRAGMENT = 0, BEGIN = -1;
+/** A dúvida de uma nota olha quantas das seguintes. */
+const DOUBT_HORIZON = 6;
 const LONG_STEP_COST = 0.1, WIDE_INTERVAL_COST = 0.3;
 /** Um acidente não ensina nada sobre a pessoa: em desvios padrão e em semitons. */
 const TIME_ACCIDENT = 4, PITCH_ACCIDENT = 1.6;
@@ -240,7 +238,8 @@ class Listener {
     const pitches = this.options.key ? [nearest - 1, nearest, nearest + 1] : [nearest];
     return Array.from({ length: STEPS_PER_BAR }, (_, k) => from + k)
       .filter((position) => !this.options.fromStart || position >= 0)
-      .flatMap((position) => pitches.map((midi) => this.begin(i, position, midi)));
+      .flatMap((position) => pitches.map((midi) => this.begin(i, position, midi)))
+      .sort((a, b) => a.cost - b.cost);
   }
 
   /** As melhores explicações da gravação inteira, da mais para a menos provável. */
@@ -290,18 +289,24 @@ class Listener {
   read(end: Path): Reading {
     const chain: Path[] = [];
     for (let p: Path | null = end; p; p = p.previous) chain.unshift(p);
-    const notes = chain.map((p, k): ReadNote => {
-      const note = this.notes[p.source]!, next = chain[k + 1];
+    const shift = this.options.key ? 0 : this.nearestTransposition(chain);
+    return chain.map((p, k): ReadNote => {
+      const note = this.notes[p.source]!, next = chain[k + 1], { sure, others } = this.doubt(chain, k);
       const sung = note.durationSec / p.stepSec, room = next ? next.position - p.position : Infinity;
       return {
-        source: p.source, midi: p.midi, step: p.position,
+        source: p.source, midi: p.midi + shift, step: p.position,
         late: clamp((note.startSec - p.beatSec) / p.stepSec, -0.5, 0.5),
         // Quem para antes da próxima nota quase sempre só respirou.
         length: sung >= room / 2 ? room : clamp(Math.round(sung), 1, room),
-        ...this.doubt(chain, k),
+        sure, others: others.map((midi) => midi + shift),
       };
     });
-    return { notes, bpm: this.sungBpm(chain) };
+  }
+
+  /** Sem tom, a primeira nota escolheu a transposição. Se ela saiu fora, a melodia toda fica mais perto da voz em outra. */
+  private nearestTransposition(chain: Path[]): number {
+    const away = chain.map((p) => this.notes[p.source]!.midi - p.midi).sort((a, b) => a - b);
+    return Math.round(away[away.length >> 1]!);
   }
 
   /** Troca só esta altura e vê quanto a história piora até algumas notas depois. */
@@ -320,18 +325,7 @@ class Listener {
       others: others.sort((a, b) => b.chance - a.chance).filter((o) => o.chance > 0.05).map((o) => o.midi),
     };
   }
-
-  /** Reta que melhor liga os lugares das notas aos instantes em que foram cantadas. */
-  private sungBpm(chain: Path[]): number {
-    const n = chain.length, x = chain.map((p) => p.position), y = chain.map((p) => this.notes[p.source]!.startSec);
-    if (x[n - 1]! - x[0]! < STEPS_PER_BAR / 2) return this.options.bpm;
-    const mx = x.reduce((a, b) => a + b) / n, my = y.reduce((a, b) => a + b) / n;
-    const slope = x.reduce((sum, v, i) => sum + (v - mx) * (y[i]! - my), 0) / x.reduce((sum, v) => sum + (v - mx) ** 2, 0);
-    return 60 / (slope * 4);
-  }
 }
-const DOUBT_HORIZON = 6;
-
 /** Duas versões são diferentes quando dá para ouvir: outra nota, outro lugar ou uma nota a mais. */
 function differences(a: Path, b: Path): number {
   const placed = new Map<number, Path>();

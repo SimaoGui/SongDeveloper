@@ -1,6 +1,7 @@
 import { MAX_EVENTS_PER_PART, midiToPitch, quantizeBeat, secondsToBeats, snapToKey } from "@songdev/core";
 import type { Hit, Key, Note } from "@songdev/core";
 import { clamp } from "./dsp.ts";
+import type { Reading } from "./melody/understand.ts";
 import type { AlignOptions, DetectedHit, DetectedNote } from "./types.ts";
 
 /** Velocidade do som mais fraco: cantar baixo não pode sumir na mixagem. */
@@ -136,6 +137,21 @@ export function notesToLoop(notes: DetectedNote[], options: AlignOptions): Note[
     const midi = toNearestNote(event.midi - offset, options.key);
     const note: Note = { pitch: midiToPitch(clamp(midi, 0, 127)), startBeat, beats: tidy(beats), velocity: velocityOf(event.level) };
     if (event.hz > 0 && Number.isFinite(event.hz)) note.sungHz = event.hz;
+    addMonophonic(result, note);
+  }
+  return result.slice(0, MAX_EVENTS_PER_PART);
+}
+
+/** Põe uma leitura no loop. `strength` 0 mantém o quanto a pessoa se adiantou ou atrasou em relação ao próprio pulso. */
+export function readingToLoop(reading: Reading, heard: readonly DetectedNote[], { loopBeats, strength, fromFirst = false }: { loopBeats: number; strength: number; fromFirst?: boolean }): Note[] {
+  const first = reading[0]?.step ?? 0, loopSteps = loopBeats * 4;
+  const placed = reading.map((note) => ({ ...note, slot: (((note.step - (fromFirst ? first : 0)) % loopSteps) + loopSteps) % loopSteps })).sort((a, b) => a.slot - b.slot);
+  const result: Note[] = [];
+  for (const { source, midi, slot, late, length } of placed) {
+    const { hz, level } = heard[source]!;
+    const startBeat = tidy(Math.max(0, slot + (1 - clamp(strength, 0, 1)) * late) / 4);
+    const note: Note = { pitch: midiToPitch(clamp(midi, 0, 127)), startBeat, beats: tidy(Math.min(length / 4, loopBeats - startBeat)), velocity: velocityOf(level) };
+    if (hz > 0 && Number.isFinite(hz)) note.sungHz = hz;
     addMonophonic(result, note);
   }
   return result.slice(0, MAX_EVENTS_PER_PART);

@@ -1,13 +1,14 @@
-import { loopBeats, midiToPitch, phraseBars, pitchToMidi, repeatPhrase, type Part, type Song } from "@songdev/core";
+import { INSTRUMENT_LABELS, loopBeats, midiToPitch, phraseBars, pitchToMidi, repeatPhrase, type InstrumentId, type Part, type Song } from "@songdev/core";
 import type { Recording } from "@songdev/listen";
-import { fitToLoop, pastLoop, suggestKey, type Fit, type SingMode } from "../mic/analyse.ts";
+import { fitToLoop, pastLoop, suggestKey, type Fit, type Help, type Placing, type SingMode } from "../mic/analyse.ts";
 import { listener } from "../mic/listener.ts";
 import { voiceTrace } from "../mic/trace.ts";
 import { hasKey } from "../ui/instruments.ts";
 import { currentEngine } from "./audio.ts";
 import { useSettings } from "./settings.ts";
-import { command, showNotice, useStudio } from "./studio.ts";
+import { command, pause, placeCapture, showNotice, useStudio } from "./studio.ts";
 import { isEmptyCapture, isTurn, nextTurn, useVoice, type SungTake } from "./voice-state.ts";
+import { playVoice, stopVoice } from "./voice-playback.ts";
 
 const set = useVoice.setState;
 const get = useVoice.getState;
@@ -15,19 +16,15 @@ const PREVIEW_ID = "previa-do-canto";
 
 const NOT_HEARD = "Não consegui transformar esse canto em notas. Cante de novo ou escreva o que você quer.";
 
-/**
- * Transforma a gravação em notas, já ajustadas ao tom da música. Sem tom definido, vale o que o canto sugere,
- * se ele for de confiar: em canto de verdade isso acerta mais notas. A pessoa liga e desliga em Ajustar.
- * Devolve null, com aviso, se o detector falhar.
- */
-export async function measure(recording: Recording, mode: SingMode, placing: Omit<Fit, "key">): Promise<SungTake | null> {
+/** Transforma a gravação em notas. Sem tom definido, vale o que o canto sugere. Devolve null, com aviso, se o detector falhar. */
+export async function measure(recording: Recording, mode: SingMode, placing: Placing): Promise<SungTake | null> {
   try {
-    const heard = await listener.hear(recording, mode, useSettings.getState().drumProfile ?? undefined);
     const { song } = useStudio.getState();
-    const { key, trusted } = mode === "batida" ? { key: null, trusted: false }
-      : hasKey(song) ? { key: song.key, trusted: true } : suggestKey(heard, { ...placing, key: null });
-    const fit: Fit = { ...placing, key: trusted ? key : null };
-    return { recording, heard, fit, key, edits: new Map(), ...fitToLoop(heard, fit) };
+    const { drumProfile, strength, help } = useSettings.getState();
+    const known = hasKey(song) ? song.key : null;
+    const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined);
+    const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing), fromFirst: false };
+    return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", ...fitToLoop(heard, fit) };
   } catch (error) {
     console.warn("detector", error);
     showNotice(NOT_HEARD);
@@ -35,19 +32,20 @@ export async function measure(recording: Recording, mode: SingMode, placing: Omi
   }
 }
 
+// ---------- Ouvir ----------
+
 /** Põe o canto no som como uma parte provisória. A frase se repete até encher o loop, como vai ficar na música. */
 function previewTake(): void {
   const { take } = get();
   if (!take) return;
-  const drums = take.heard.mode === "batida";
   const { notes, hits } = take.capture;
   const { loopBeats: total } = take.fit;
   const part: Part = {
-    id: PREVIEW_ID, name: "prévia", instrument: drums ? "drum_kit" : "electric_piano", source: drums ? "boca" : "canto",
+    id: PREVIEW_ID, name: "prévia", instrument: take.playAs, source: take.heard.mode === "batida" ? "boca" : "canto",
     volumeDb: -3, muted: false, solo: false, darkness: 0, reverb: 0.15, echo: 0,
     notes: repeatPhrase(notes, phraseBars(notes, total), total), hits: repeatPhrase(hits, phraseBars(hits, total), total),
   };
-  currentEngine()?.setPreview(isEmptyCapture(take.capture) ? null : part);
+  currentEngine()?.setPreview(isEmptyCapture(take.capture) || take.listenTo === "voz" ? null : part);
 }
 
 /** Mostra o canto como som. Com o loop já tocando, a prévia entra no ponto em que ele está, sem voltar ao começo. */
@@ -62,39 +60,82 @@ export function hearTake(): void {
 /** O botão Ouvir volta ao começo: quem clica quer ouvir agora, e não quando a volta chegar lá. */
 export function replayTake(): void {
   const { take } = get();
-  if (!take || isEmptyCapture(take.capture)) return;
+  const engine = currentEngine();
+  if (!take || !engine || isEmptyCapture(take.capture)) return;
   previewTake();
-  void currentEngine()?.play({ from: 0 });
+  if (take.listenTo === "voz") void playVoice(engine, take); else void engine.play({ from: 0 });
+}
+export function silenceTake(): void { stopVoice(); pause(); }
+
+export function listenTo(what: SungTake["listenTo"]): void {
+  const { take } = get();
+  if (!take || take.listenTo === what) return;
+  stopVoice();
+  set({ take: { ...take, listenTo: what } });
+  replayTake();
 }
 
-function update(take: SungTake, change: Partial<Pick<SungTake, "fit" | "edits">>): SungTake {
+// ---------- Encaixar ----------
+
+function update(take: SungTake, change: Partial<Pick<SungTake, "fit" | "edits" | "playAs" | "listenTo">>): SungTake {
   const next = { ...take, ...change };
   const updated = { ...next, ...fitToLoop(next.heard, next.fit, next.edits) };
   const { picked } = get();
   set({ take: updated, picked: picked === null ? null : Math.min(picked, updated.capture.notes.length - 1) });
   return updated;
 }
-
-/** Muda o encaixe sem gravar de novo. As notas corrigidas à mão continuam corrigidas. */
-export function refit(change: Partial<Fit>): void {
+/** Mexer nas notas é para ouvir as notas, mesmo depois de ter ouvido a voz. */
+function change(edit: Partial<Pick<SungTake, "fit" | "edits" | "playAs">>): void {
   const { take } = get();
   if (!take) return;
-  if (change.strength !== undefined) useSettings.setState({ strength: change.strength });
-  update(take, { fit: { ...take.fit, ...change } });
+  stopVoice();
+  update(take, { ...edit, listenTo: "notas" });
   hearTake();
 }
+const refit = (fit: Partial<Fit>, edits?: SungTake["edits"]): void => {
+  const { take } = get();
+  if (take) change({ fit: { ...take.fit, ...fit }, ...(edits ? { edits } : {}) });
+};
+
+/** Quanto o app ajuda e qual das melodias ele usa. As correções à mão eram da melodia anterior. */
+export function setHelp(help: Help, version = 0): void {
+  useSettings.setState({ help });
+  set({ picked: null });
+  refit({ help, version }, new Map());
+}
+export function setStrength(strength: number): void {
+  useSettings.setState({ strength });
+  refit({ strength });
+}
+export const startOnOne = (fromFirst: boolean): void => refit({ fromFirst });
+export const playAs = (instrument: InstrumentId): void => change({ playAs: instrument });
 
 /** Ouve a mesma gravação como melodia ou como batida. */
 export async function remeasure(mode: SingMode): Promise<void> {
   const { take, step } = get();
   if (!take || step !== "idle" || take.heard.mode === mode) return;
   const mine = nextTurn();
+  stopVoice();
   set({ step: "analysing", picked: null });
   const measured = await measure(take.recording, mode, take.fit);
   if (!isTurn(mine)) return;
   if (measured) useSettings.setState({ singMode: mode });
   set({ step: "idle", take: measured ?? take });
   hearTake();
+}
+
+/** Coloca o canto na música com o instrumento escolhido. Não precisa do Helium: o botão já diz tudo. */
+export async function placeTake(): Promise<void> {
+  const { take } = get();
+  if (!take || isEmptyCapture(take.capture)) return;
+  const { song } = useStudio.getState();
+  const { capture, playAs: instrument } = take;
+  const label = INSTRUMENT_LABELS[instrument], bars = phraseBars(take.heard.mode === "batida" ? capture.hits : capture.notes, loopBeats(song));
+  const same = song.parts.filter((part) => part.instrument === instrument).length;
+  const fixed = take.fit.help === "cantei" ? 0 : take.marks.filter((mark) => mark.changed).length;
+  const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}) };
+  const placed = await placeCapture(args, capture, `O que eu cantei como ${label}`, fixed === 0 ? "" : ` Acertei ${fixed} que ${fixed === 1 ? "saiu" : "saíram"} do tom.`);
+  if (placed) discardTake(true);
 }
 
 // ---------- Corrigir nota por nota ----------
@@ -115,10 +156,12 @@ function correct(edit: (pitch: string) => string | null): void {
   const { take, picked, step } = get();
   const note = picked === null ? undefined : take?.capture.notes[picked];
   if (!take || !note || step !== "idle") return;
-  update(take, { edits: new Map(take.edits).set(take.sources[picked!]!, edit(note.pitch)) });
+  update(take, { edits: new Map(take.edits).set(take.marks[picked!]!.source, edit(note.pitch)) });
   previewTake();
   hearPicked();
 }
+/** Troca a nota escolhida por outra. */
+export const setPicked = (pitch: string): void => correct(() => pitch);
 export const shiftPicked = (semitones: number): void => correct((pitch) => midiToPitch(Math.min(127, Math.max(0, pitchToMidi(pitch)! + semitones))));
 /** A última nota não se apaga: para isso existe o Descartar. */
 export const deletePicked = (): void => { if ((get().take?.capture.notes.length ?? 0) > 1) correct(() => null); };
@@ -146,6 +189,7 @@ useStudio.subscribe(({ song }, before) => {
 /** Quando o canto virou parte da música, a prévia segue soando até a parte entrar na próxima volta. */
 export function discardTake(accepted = false): void {
   if (!get().take) return;
+  stopVoice();
   const engine = currentEngine();
   if (accepted) engine?.retirePreview(); else engine?.setPreview(null);
   // Sem nenhuma parte, só a prévia tocava.

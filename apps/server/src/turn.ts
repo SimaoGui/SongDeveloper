@@ -3,7 +3,7 @@ import {
   applyCommand, BPM_RANGE, commit, isSongCommand, parseCommand, redo, undo,
   type ActionResult, type ApplyResult, type Capture, type Command, type ParsedCommand,
   type Song, type SongHistory, type SongView, type TurnRequest, type TurnResponse,
-  type CaptureKind,
+  type CaptureKind, type CommandRequest,
 } from "@songdev/core";
 import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
 import { CancelledError, describeError, RequestError, type Log } from "./errors.ts";
@@ -224,10 +224,10 @@ async function retry(brain: Brain, input: BrainInput, log: Log): Promise<BrainDe
 }
 
 /** Um comando de botão. Se for recusado, vira erro e a música fica como estava. */
-export async function runCommand({ brain, store }: TurnDeps, request: ToolCall): Promise<TurnResponse> {
+export async function runCommand({ brain, store }: TurnDeps, request: CommandRequest): Promise<TurnResponse> {
   const started = performance.now();
   const steps = prepare([{ tool: request.tool, args: request.args }], store.song);
-  const { outcome, view } = await apply(store, steps);
+  const { outcome, view } = await apply(store, steps, request.capture);
   const newId = steps[0]!.newId;
   if (newId !== undefined) store.reservedIds.delete(newId);
   const action = outcome.results[0]!.action;

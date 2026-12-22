@@ -1,4 +1,4 @@
-import type { Capture, Key } from "@songdev/core";
+import type { Capture, InstrumentId } from "@songdev/core";
 import type { Recording } from "@songdev/listen";
 import { create } from "zustand";
 import type { Edits, Fit, Fitted, Heard } from "../mic/analyse.ts";
@@ -10,8 +10,10 @@ export type MicStep = "idle" | "opening-speech" | "opening-song" | "talking" | "
 /** Um canto gravado e já medido, à espera de um nome. */
 export interface SungTake extends Fitted {
   recording: Recording; heard: Heard; fit: Fit; edits: Edits;
-  /** Tom a que as notas podem ser ajustadas: o da música ou, na primeira parte, o que o canto sugere. */
-  key: Key | null;
+  /** Instrumento em que o canto vai entrar na música, e com que ele soa enquanto isso. */
+  playAs: InstrumentId;
+  /** O que o botão Ouvir toca. */
+  listenTo: "notas" | "voz";
 }
 
 interface VoiceState {

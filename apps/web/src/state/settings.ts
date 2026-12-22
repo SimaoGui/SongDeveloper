@@ -1,18 +1,19 @@
 import type { DrumId } from "@songdev/core";
 import type { DrumProfile } from "@songdev/listen";
 import { create } from "zustand";
-import type { SingMode } from "../mic/analyse.ts";
+import { HELPS, type Help, type SingMode } from "../mic/analyse.ts";
 
 const KEY = "songdeveloper.ajustes";
 interface Saved {
   latencyMs: number;
   singMode: SingMode;
   strength: number;
+  help: Help;
   drumProfile: DrumProfile | null;
   /** Só com fone dá para tocar cliques durante uma gravação de teste: pelas caixas, eles entram no microfone. */
   headphones: boolean;
 }
-const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, drumProfile: null, headphones: false };
+const DEFAULTS: Saved = { latencyMs: 0, singMode: "melodia", strength: 0.75, help: "inteligente", drumProfile: null, headphones: false };
 export const LATENCY_RANGE = { min: -150, max: 300 } as const;
 
 function load(): Saved {
@@ -22,6 +23,7 @@ function load(): Saved {
       latencyMs: Number.isFinite(saved.latencyMs) ? Math.min(LATENCY_RANGE.max, Math.max(LATENCY_RANGE.min, saved.latencyMs!)) : DEFAULTS.latencyMs,
       singMode: saved.singMode === "batida" ? "batida" : "melodia",
       strength: Number.isFinite(saved.strength) ? Math.min(1, Math.max(0, saved.strength!)) : DEFAULTS.strength,
+      help: HELPS.find((help) => help === saved.help) ?? DEFAULTS.help,
       headphones: saved.headphones === true,
       drumProfile: saved.drumProfile?.version === 1 && Array.isArray(saved.drumProfile.examples) ? saved.drumProfile : null,
     };

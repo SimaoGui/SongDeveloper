@@ -144,6 +144,22 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
   } finally { set({ thinking: false }); }
 }
 
+/** Coloca o canto na música por um botão. A conversa registra como se fosse um pedido. */
+export async function placeCapture(args: Record<string, unknown>, capture: Capture, asked: string, more: string): Promise<boolean> {
+  set({ thinking: true, notice: null });
+  try {
+    const response = await api.command("add_part", args, capture);
+    receive(response);
+    note({ asked, sang: true, say: response.say + more, actions: [], failed: false, latencyMs: null, brain: null, question: null });
+    await follow(response);
+    return true;
+  } catch (error) {
+    set({ notice: errorText(error) });
+    void loadStudio();
+    return false;
+  } finally { set({ thinking: false }); }
+}
+
 /** Depois de criar uma parte, a música toca sozinha: é para ouvir o que entrou. */
 async function follow({ transport, actions }: TurnResponse): Promise<void> {
   const created = actions.some((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
