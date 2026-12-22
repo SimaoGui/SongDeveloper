@@ -38,7 +38,8 @@
 3. `apps/web/src/mic/analyse.ts` (`fitToLoop`) encaixa uma leitura no loop, conforme a ajuda escolhida: "Como cantei" só arredonda, "Leve" conserta as que passaram perto, "Inteligente" usa a leitura inteira. Mudar a ajuda, a versão ou o encaixe não ouve a gravação de novo.
 4. As correções à mão (`take.edits`) valem por cima de tudo isso e guardam o Hz cantado.
 
-- O tom da música, quando existe, entra na busca. Sem tom, vale a transposição mais perto da voz, e o primeiro canto define o tom.
+- O tom da música, quando existe, entra na busca. Sem tom, vale a transposição mais perto da voz, e o primeiro canto que tiver três notas diferentes define o tom, somado ao que já foi cantado antes.
+- O tom que a tela mostrou vai com o canto (`capture.key`) e é o que a música guarda. `keySung` marca que ele veio do canto: apagada a última parte com notas, ele deixa de valer. O tom escolhido pela pessoa fica.
 - `part.voice` é a linha da voz, em batidas e semitons, só para desenhar. É opcional, não se repete com a frase e some quando a parte é transposta.
 - A leitura ao vivo (`mic/live.ts`) é só um retorno na hora. Ao terminar, a gravação inteira é ouvida de novo.
 
