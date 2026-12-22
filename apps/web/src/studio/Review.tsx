@@ -1,12 +1,11 @@
 import { hzToMidi, INSTRUMENT_LABELS, noteLabel, pitchToMidi, type InstrumentId, type Note } from "@songdev/core";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
 import { formatHz, noteName } from "../mic/pitch-text.ts";
 import { useStudio } from "../state/studio.ts";
 import { deletePicked, extendLoop, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
 import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
-import { useFocusHandoff } from "../ui/hooks.ts";
 import { Icon } from "../ui/icons.tsx";
 import { bars, capital, count, DRUM_LABELS, shortKey } from "../ui/instruments.ts";
 import { NoteBar } from "./NoteBar.tsx";
@@ -31,20 +30,21 @@ const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "plu
 export function Review({ take }: { take: SungTake }) {
   const { request, step, picked } = useVoice();
   const thinking = useStudio((s) => s.thinking);
-  const section = useRef<HTMLElement>(null);
-  useFocusHandoff(section);
+  const bar = useRef<HTMLDivElement>(null);
+  // No celular a barra da nota fica abaixo da dobra.
+  useLayoutEffect(() => { if (picked !== null) bar.current?.scrollIntoView({ block: "nearest" }); }, [picked]);
   const { capture, fit, marks, heard } = take;
   const beat = heard.mode === "batida", other = beat ? "melodia" : "batida", busy = thinking || step !== "idle";
   const note = picked === null ? undefined : capture.notes[picked], mark = picked === null ? undefined : marks[picked];
 
   return (
-    <section className="conferir" aria-label="O que você cantou" ref={section}>
+    <section className="conferir" aria-label="O que você cantou">
       <div className="conferir-topo">
         <div><h1>Entendi assim</h1><Summary take={take} /><PastLoop take={take} busy={busy} /></div>
         <Listen take={take} busy={busy} />
       </div>
       <div className="rolagem">{beat ? <BeatStaff take={take} /> : <MelodyStaff take={take} picked={picked} />}</div>
-      <div className="nota-barra">
+      <div className="nota-barra" ref={bar}>
         {note && mark
           ? <NoteBar pitch={note.pitch} detail={`você cantou ${noteLabel(mark.sung)}, ${formatHz(note.sungHz!)} Hz`} options={mark.options} only={capture.notes.length === 1} actions={actions} wordy />
           : (
@@ -111,8 +111,9 @@ function MelodyStaff({ take: { capture, fit, marks }, picked }: { take: SungTake
   const { notes, voice = [] } = capture, beats = fit.loopBeats;
   const { rows, row, at } = pitchStaff(rangeWith(notes.map(midiOf), voice.flatMap((piece) => piece.map(([, midi]) => midi))), fit.key);
   const look = (note: Note, i: number) => {
-    const { changed, doubtful, sung } = marks[i]!;
+    const { source, changed, doubtful, sung } = marks[i]!;
     return {
+      key: source,
       style: { left: across(note.startBeat, beats), width: across(note.beats * APART, beats), top: `${at(midiOf(note))}%` },
       data: { "data-mudou": changed ? "sim" : undefined, "data-duvida": doubtful ? "sim" : undefined } as const,
       label: [changed && `você cantou ${noteLabel(sung)}`, doubtful && "em dúvida"].filter(Boolean).join(", "),

@@ -14,6 +14,8 @@ export interface SungTake extends Fitted {
   playAs: InstrumentId;
   /** O que o botão Ouvir toca. */
   listenTo: "notas" | "voz";
+  /** Último pedido registrado antes deste canto. Na conferência só aparecem as respostas que vieram depois. */
+  after: number;
 }
 
 interface VoiceState {

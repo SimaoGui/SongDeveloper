@@ -112,7 +112,8 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
   const engine = currentEngine();
   const position = engine?.position();
   const { selected } = get();
-  set({ thinking: true, notice: null });
+  set({ thinking: true });
+  dismissNotice();
   const base = { asked: ask.text ?? null, sang: capture !== undefined };
   try {
     const response = await api.turn({
@@ -135,7 +136,8 @@ export async function askTurn(ask: Ask, capture?: Capture): Promise<TurnResponse
 
 /** Coloca o canto na música por um botão. A conversa registra como se fosse um pedido. */
 export async function placeCapture(args: Record<string, unknown>, capture: Capture, asked: string, more: string): Promise<boolean> {
-  set({ thinking: true, notice: null });
+  set({ thinking: true });
+  dismissNotice();
   try {
     const response = await api.command("add_part", args, capture);
     receive(response);
@@ -172,5 +174,6 @@ export function setMetronome(on: boolean): void {
   if (engine) engine.metronome = on;
 }
 export const select = (id: string | null): void => set({ selected: id });
-export const dismissNotice = (): void => set({ notice: null });
+/** O aviso de servidor desligado só sai quando ele volta. */
+export function dismissNotice(): void { if (get().status !== "unreachable") set({ notice: null }); }
 export const showNotice = (notice: string): void => set({ notice });

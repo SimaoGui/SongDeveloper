@@ -6,6 +6,7 @@ import { followVisibility, loadStudio, pause } from "../state/studio.ts";
 import { cancelVoice } from "../state/voice.ts";
 import { Studio } from "../studio/Studio.tsx";
 import { ConfirmDialog } from "../ui/Confirm.tsx";
+import { useFocusKeeper } from "../ui/hooks.ts";
 import { useRoute } from "./route.ts";
 
 const BACKGROUND: Record<Theme, string> = { claro: "#ffffff", escuro: "#111215" };
@@ -13,7 +14,8 @@ const BACKGROUND: Record<Theme, string> = { claro: "#ffffff", escuro: "#111215" 
 export function App() {
   const route = useRoute();
   const theme = useSettings((s) => s.theme);
-  const first = useRef(true);
+  const first = useRef(true), root = useRef<HTMLDivElement>(null);
+  useFocusKeeper(root);
   useEffect(() => { void loadStudio(); return followVisibility(); }, []);
   // Fora do app só aparece a borda da página e a barra do navegador no celular.
   useLayoutEffect(() => {
@@ -30,7 +32,7 @@ export function App() {
     document.getElementById("conteudo")?.focus();
   }, [route]);
   return (
-    <div className="sd" data-tema={theme}>
+    <div className="sd" data-tema={theme} ref={root}>
       <a className="pular" href="#conteudo" onClick={(e) => { e.preventDefault(); document.getElementById("conteudo")?.focus(); }}>Ir para o conteúdo</a>
       {route === "gravacoes" ? <Recordings /> : <Studio />}
       <ConfirmDialog />

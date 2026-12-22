@@ -12,8 +12,8 @@ export interface NoteActions {
   remove: () => void;
 }
 
-/** Como uma nota aparece. `label` é o que o leitor de tela diz depois do nome. */
-export interface NoteLook { style: CSSProperties; label?: string; data?: Record<`data-${string}`, string | number | undefined>; inside?: ReactNode }
+/** Como uma nota aparece. `label` é o que o leitor de tela diz depois do nome; `key` acompanha a nota quando outra é apagada. */
+export interface NoteLook { key?: number; style: CSSProperties; label?: string; data?: Record<`data-${string}`, string | number | undefined>; inside?: ReactNode }
 
 interface Props {
   label: string;
@@ -66,7 +66,10 @@ export function NotePicker({ label, className, style, noteClass, notes, picked, 
   const buttons = () => [...group.current!.querySelectorAll<HTMLButtonElement>("button")];
   useLayoutEffect(() => {
     if (!follow.current || picked === null) return;
-    if (document.activeElement === document.body || group.current!.contains(document.activeElement)) buttons()[current]?.focus({ preventScroll: true });
+    if (document.activeElement !== document.body && !group.current!.contains(document.activeElement)) return;
+    const button = buttons()[current];
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [current, picked, notes]);
 
   function click(event: MouseEvent): void {
@@ -89,9 +92,9 @@ export function NotePicker({ label, className, style, noteClass, notes, picked, 
     >
       {children}
       {notes.map((note, i) => {
-        const { style: at, label: more, data, inside } = look(note, i);
+        const { key = i, style: at, label: more, data, inside } = look(note, i);
         const said = `${noteLabel(note.pitch)}${more ? `, ${more}` : ""}, ${beatText(note.startBeat)}`;
-        return <button key={i} type="button" className={noteClass} tabIndex={i === current ? 0 : -1} aria-pressed={picked === i} aria-label={said} title={said} style={at} {...data}>{inside}</button>;
+        return <button key={key} type="button" className={noteClass} tabIndex={i === current ? 0 : -1} aria-pressed={picked === i} aria-label={said} title={said} style={at} {...data}>{inside}</button>;
       })}
       {front}
     </div>

@@ -5,6 +5,9 @@ import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
 import type { NoteActions } from "./NotePicker.tsx";
 
+/** Fechar a barra devolve o foco à nota. */
+const backToNote = () => document.querySelector<HTMLElement>("#conteudo :is(.nota, .bloco)[aria-pressed=\"true\"]")?.focus({ preventScroll: true });
+
 interface Props { pitch: string; detail: ReactNode; options: readonly string[]; only: boolean; actions: NoteActions; wordy?: boolean }
 
 /** O que dá para fazer com a nota escolhida, para quem não usa as setas do teclado. */
@@ -19,7 +22,7 @@ export function NoteBar({ pitch, detail, options, only, actions, wordy = false }
       <button type="button" className="bt so-ic pequeno" aria-label="Subir meio tom" title="Subir meio tom" onClick={() => actions.shift(1)}><Icon name="raise" /></button>
       <button type="button" className="bt so-ic pequeno" aria-label="Descer meio tom" title="Descer meio tom" onClick={() => actions.shift(-1)}><Icon name="lower" /></button>
       <Button className="bt so-ic pequeno" off={only} aria-label="Apagar a nota" title={only ? "É a única nota" : "Apagar a nota"} onClick={actions.remove}><Icon name="trash" /></Button>
-      <button type="button" className="bt so-ic pequeno fecha" aria-label="Fechar" title="Fechar" onClick={() => actions.pick(null)}><Icon name="close" /></button>
+      <button type="button" className="bt so-ic pequeno fecha" aria-label="Fechar" title="Fechar" onClick={() => { backToNote(); actions.pick(null); }}><Icon name="close" /></button>
     </>
   );
 }

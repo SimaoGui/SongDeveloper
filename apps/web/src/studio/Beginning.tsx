@@ -1,8 +1,6 @@
-import { useRef } from "react";
 import { ask } from "../state/request.ts";
 import { useStudio } from "../state/studio.ts";
 import { Button } from "../ui/Button.tsx";
-import { useFocusHandoff } from "../ui/hooks.ts";
 import { Icon } from "../ui/icons.tsx";
 import { POSTER_BEATS, POSTER_NOTES, POSTER_VOICE, posterAt } from "./poster.ts";
 import { VoiceTrace } from "./Staff.tsx";
@@ -14,10 +12,8 @@ const VOICE = voicePath(POSTER_VOICE, POSTER_BEATS, posterAt);
 /** Primeira vez, ou música sem nenhuma parte. */
 export function Beginning() {
   const busy = useStudio((s) => s.thinking || s.status !== "ready");
-  const section = useRef<HTMLElement>(null);
-  useFocusHandoff(section);
   return (
-    <section className="comeco" ref={section}>
+    <section className="comeco">
       <div className="comeco-texto">
         <div>
           <h1>Cantarole. O resto a gente acerta.</h1>

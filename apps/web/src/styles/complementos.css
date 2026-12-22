@@ -1,7 +1,5 @@
 /* O que o app tem e o design não desenhou, com as mesmas cores e medidas. */
 
-html { background: #ffffff; }
-html[data-tema="escuro"] { background: #111215; }
 body { margin: 0; }
 .sd .pular { position: absolute; z-index: 30; left: 16px; top: -80px; padding: 12px 20px; border-radius: 22px; background: var(--tinta); color: var(--fundo); font-weight: 550; text-decoration: none; }
 .sd .pular:focus { top: 14px; }
@@ -22,6 +20,8 @@ body { margin: 0; }
 .onda.nivel i:is(:nth-child(1), :nth-child(5)) { --peso: 0.5; } .onda.nivel i:nth-child(2) { --peso: 1.1; } .onda.nivel i:nth-child(3) { --peso: 1.4; } .onda.nivel i:nth-child(4) { --peso: 0.85; }
 .ultima > span:not(.onda) { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .comando .aviso + .aviso { margin-top: -4px; }
+/* Um pedido comprido encolhe antes da resposta. */
+.ultima .fala { flex: 0 1000 auto; }
 
 /* ---------- Conferência ---------- */
 .conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
@@ -45,6 +45,79 @@ body { margin: 0; }
 
 /* Um nome comprido encolhe antes do timbre. */
 @container sd (max-width: 759.98px) { .sd .faixa-timbre { flex: none; max-width: 45%; } }
+/* "Entra na próxima volta" precisa caber inteiro. */
+.faixa[data-espera="sim"] .faixa-timbre .ic { display: none; }
+.sd .faixa[data-espera="sim"] .faixa-timbre { max-width: none; }
+
+/* Andar pelas notas com as setas não esconde a escolhida atrás dos nomes. */
+.rolagem { scroll-padding: 0 24px 0 76px; }
+
+/* ---------- Topo apertado ---------- */
+@container sd (min-width: 1120px) and (max-width: 1199.98px) { .baixar { display: none; } }
+@container sd (max-width: 349.98px) {
+  .topo { gap: 4px; }
+  .transporte, .acoes { gap: 0; }
+  .sd .tocar { margin: 0; }
+}
+
+/* ---------- Dedo: 44 px mesmo nos botões menores ---------- */
+@media (pointer: coarse) {
+  .sd :is(.bt.pequeno, .fichas button, .seg button) { position: relative; }
+  .sd :is(.bt.pequeno, .seg button)::after { content: ""; position: absolute; inset: -4px 0; }
+  .sd .bt.pequeno.so-ic::after { inset: -4px; }
+  .sd .fichas button::after { content: ""; position: absolute; inset: -2px 0; }
+}
+
+/* ---------- Telas baixas ---------- */
+/* Notebook: os ajustes do canto aparecem sem rolar. */
+@media (max-height: 720px) {
+  .conferir { grid-template-rows: auto minmax(216px, 1fr) auto auto; gap: 4px; padding-top: 8px; }
+  .sd .conferir .pauta-nomes { font-size: 11px; }
+  .sd .conferir .bloco { font-size: 10px; }
+  .conferir h1 { font-size: 30px; }
+  .ajustes-canto { padding-top: 12px; }
+}
+/* Celular deitado: uma fila só de botões, e a música com o resto da altura. */
+@media (max-height: 600px) {
+  .app { min-height: 0; }
+  .topo { height: 52px; }
+  .sd .tocar { width: 44px; height: 44px; }
+  .comando { padding-bottom: 8px; }
+  .ultima { min-height: 36px; }
+  .sd .ultima button { min-height: 36px; }
+  .sd .grande { height: 48px; padding: 0 20px; font-size: 16px; }
+  .sd .escrever input { height: 44px; }
+  .sd .escrever .bt { top: 0; right: 0; }
+  .aviso { margin-bottom: 4px; padding-block: 4px; }
+  .aviso p { font-size: 14px; }
+  .contagem { gap: 12px; padding: 8px; }
+  .contagem strong { font-size: min(34cqw, 40vh); }
+  .contagem p { font-size: 16px; max-width: none; }
+  .leitura-nota { font-size: min(15cqw, 32vh); }
+  .leitura-hz { margin-top: 12px; font-size: 18px; }
+  .leitura-frase { font-size: 15px; }
+  .conferir { grid-template-rows: auto minmax(190px, 1fr) auto auto; padding-top: 0; }
+  /* Com a nota tão fina, o nome dela fica só na margem. */
+  .conferir .bloco-nome { display: none; }
+  .conferir h1 { font-size: 24px; }
+  .conferir-topo p { margin-top: 0; font-size: 14px; }
+  .comeco-texto, .nada { padding-top: 12px; }
+  .sd :is(.comeco, .nada) h1 { font-size: 32px; }
+  .faixa { flex-basis: 96px; }
+}
+@media (max-height: 600px) {
+  @container sd (min-width: 600px) and (max-width: 1119.98px) {
+    .comando-linha, .comando-linha:has(.antes) { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; }
+    .comando-linha:has(> .so-largo:first-child) { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+    .comando-linha .vozes { order: 0; grid-column: auto; display: flex; }
+    .comando-linha .lado.antes { order: 0; grid-column: auto; justify-content: flex-start; }
+    .sd .comando .grande { width: auto; }
+  }
+  @container sd (min-width: 600px) and (max-width: 759.98px) {
+    .vivo { grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+    .faixa { grid-template-rows: auto minmax(52px, 1fr); flex-basis: 108px; }
+  }
+}
 
 /* ---------- Painéis ---------- */
 .sd .seg.inteiro { display: flex; }

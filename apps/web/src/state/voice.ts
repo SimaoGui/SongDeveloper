@@ -12,7 +12,7 @@ import { currentEngine, openMicrophone, restMicrophone, studioEngine, voiceDelay
 import { ask } from "./request.ts";
 import { useSettings } from "./settings.ts";
 import { commandsDone, dismissNotice, needsKey, showNotice, useStudio } from "./studio.ts";
-import { discardTake, hearTake, measure, takePastLoop } from "./take.ts";
+import { hearTake, hushTake, measure, previewTake, takePastLoop } from "./take.ts";
 import { isEmptyCapture, isTurn, nextTurn, useVoice } from "./voice-state.ts";
 
 const set = useVoice.setState;
@@ -27,6 +27,8 @@ const MAX_SECONDS = 60;
 const NO_KEY = "Para entender a fala, falta a chave do Gemini: ponha GEMINI_API_KEY no arquivo .env e reinicie o servidor. Sem ela dá para escrever o pedido e cantar.";
 const MUSIC_STOPPED = "A música parou no meio do canto, e sem ela não sei em que tempo cada nota caiu. Cante de novo.";
 
+/** Com o servidor desligado, nada do que a pessoa disser ou cantar chega à música. */
+const available = () => { const { thinking, status } = useStudio.getState(); return get().step === "idle" && !thinking && status === "ready"; };
 const hasDrums = (song: Song) => song.parts.some((p) => p.hits.length > 0 && isAudible(p, song));
 
 // ---------- Falar ----------
@@ -35,7 +37,7 @@ let speech: { take: Take; from: number; stopListening: () => void; limit: Return
 let press: { at: number; released: boolean } | null = null;
 
 export async function pressTalk(): Promise<void> {
-  if (get().step !== "idle" || useStudio.getState().thinking) return;
+  if (!available()) return;
   if (needsKey()) { showNotice(NO_KEY); return; }
   press = { at: performance.now(), released: false };
   const mine = press;
@@ -99,9 +101,10 @@ let singing: Singing | null = null;
 let startedMusic = false;
 
 export async function startSinging(): Promise<void> {
-  if (get().step !== "idle" || useStudio.getState().thinking) return;
+  if (!available()) return;
   const turn = nextTurn();
-  discardTake();
+  // O canto anterior só se perde quando o novo termina: cancelar traz ele de volta.
+  hushTake();
   dismissNotice();
   voiceTrace.clear();
   liveBeat.clear();
@@ -169,7 +172,7 @@ export async function finishSinging(): Promise<void> {
   const { song } = useStudio.getState();
   const startBeat = wasPlaying ? engine.scheduledPositionAt(from - delay)?.beat ?? 0 : -secondsToBeats(EARLY_SECONDS, song.bpm);
   const turn = nextTurn();
-  set({ step: "analysing" });
+  set({ step: "analysing", take: null, picked: null });
   endSinging();
   startedMusic = false;
   if (!wasPlaying) { engine.pause(); engine.rewind(); }
@@ -193,9 +196,11 @@ export function cancelVoice(): void {
   nextTurn();
   if (speech) { clearTimeout(speech.limit); speech.stopListening(); speech.take.cancel(); speech = null; restMicrophone(); }
   endSinging()?.take.cancel();
+  const wasSinging = step === "opening-song" || step === "counting" || step === "singing";
   if (startedMusic) { startedMusic = false; currentEngine()?.pause(); currentEngine()?.rewind(); }
-  if (!get().take) voiceTrace.clear();
+  voiceTrace.clear();
   set({ step: "idle", locked: false });
+  if (wasSinging) previewTake();
 }
 
 function fail(error: unknown): void {

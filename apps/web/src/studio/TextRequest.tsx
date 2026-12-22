@@ -22,6 +22,8 @@ export function TextRequest({ busy, off }: { busy: boolean; off: boolean }) {
   async function send(): Promise<void> {
     const typed = text.trim();
     if (!typed || off || busy) return;
+    // O botão de enviar some com a caixa vazia; no toque, a caixa abriria o teclado da tela.
+    if (!matchMedia("(pointer: coarse)").matches && document.activeElement?.closest(".escrever")) input.current?.focus();
     setText("");
     // Se falhar, a frase volta para a pessoa não precisar escrever de novo.
     if (!(await ask({ text: typed }))) setText((now) => now || typed);

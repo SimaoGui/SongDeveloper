@@ -21,7 +21,11 @@ export function useTalkKey(): void {
     const pointer = () => { byKeyboard = false; };
     const down = (event: KeyboardEvent) => {
       if (event.key === "Tab") byKeyboard = true;
-      if (event.key === "Escape" && useVoice.getState().step !== "idle") { talking = false; cancelVoice(); return; }
+      const { step } = useVoice.getState();
+      // Esc cancela uma coisa por vez: o painel aberto continua.
+      if (event.key === "Escape" && step !== "idle" && step !== "measuring") { event.preventDefault(); talking = false; cancelVoice(); return; }
+      // Enter preso ligaria e desligaria o canto sem parar.
+      if (event.key === "Enter" && event.repeat && (event.target as Element | null)?.closest(".grande")) { event.preventDefault(); return; }
       if (event.code !== "Space" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const target = event.target as Element | null;
       const field = target?.closest(TYPES);

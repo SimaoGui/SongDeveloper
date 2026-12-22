@@ -11,7 +11,6 @@ import { cancelVoice, finishSinging, finishTalking, startSinging } from "../stat
 import { useVoice } from "../state/voice-state.ts";
 import type { View } from "../state/view.ts";
 import { Button } from "../ui/Button.tsx";
-import { useFocusHandoff } from "../ui/hooks.ts";
 import { Icon, VoiceIcon } from "../ui/icons.tsx";
 import { capital } from "../ui/instruments.ts";
 import { laneActions } from "./Lane.tsx";
@@ -95,7 +94,8 @@ function LastWord({ view }: { view: View }) {
         </>
       );
     }
-    if (!last || take) return null;
+    if (step === "analysing") return <><span>Ouvindo o que você cantou</span><button type="button" className="bt pequeno" onClick={cancelVoice}>Cancelar</button></>;
+    if (!last || (take && last.id <= take.after)) return null;
     return (
       <button type="button" title="Ver todos os pedidos" onClick={() => togglePanel("pedidos")}>
         <span className="fala quieto">{last.asked ? `“${last.asked}”` : "Você falou"}</span><span>{last.question ?? last.say}</span>
@@ -104,12 +104,7 @@ function LastWord({ view }: { view: View }) {
   }
 }
 
-/** Uma fila de botões. Quando ela sai da tela, o foco passa para a que entrou. */
-function Dock({ children }: { children: ReactNode }) {
-  const row = useRef<HTMLDivElement>(null);
-  useFocusHandoff(row);
-  return <div className="comando-linha" ref={row}>{children}</div>;
-}
+const Dock = ({ children }: { children: ReactNode }) => <div className="comando-linha">{children}</div>;
 
 const once = (act: () => void) => (event: { detail: number }) => {
   // O segundo clique de um clique duplo cairia no botão que acabou de aparecer.
@@ -160,16 +155,16 @@ function ListenDock() {
 
 function ReviewDock() {
   const { take, step, request } = useVoice();
-  const busy = useStudio((s) => s.thinking) || step !== "idle";
+  const off = useStudio((s) => s.thinking || s.status !== "ready") || step !== "idle";
   if (!take) return null;
   return (
     <Dock>
       <div className="lado antes">
-        <Button className="bt" off={busy} onClick={once(() => discardTake())}>Descartar</Button>
-        <Button className="bt" off={busy} onClick={once(() => void startSinging())}>Cantar de novo</Button>
+        <Button className="bt" off={step !== "idle"} onClick={once(() => discardTake())}>Descartar</Button>
+        <Button className="bt" off={off} onClick={once(() => void startSinging())}>Cantar de novo</Button>
       </div>
       <div className="vozes">
-        <Button data-principal className="grande preto" off={busy} onClick={once(() => void (request ? ask(request) : placeTake()))}>
+        <Button data-principal className="grande preto" off={off} onClick={once(() => void (request ? ask(request) : placeTake()))}>
           {request ? "Usar neste pedido" : `Colocar como ${INSTRUMENT_LABELS[take.playAs]}`}
         </Button>
       </div>
@@ -180,11 +175,11 @@ function ReviewDock() {
 
 function NothingDock() {
   const busy = useVoice((s) => s.step !== "idle");
-  const thinking = useStudio((s) => s.thinking);
+  const off = useStudio((s) => s.thinking || s.status !== "ready");
   return (
     <Dock>
       <div className="lado antes"><Button className="bt" off={busy} onClick={once(() => discardTake())}>Descartar</Button></div>
-      <div className="vozes"><SingButton off={busy || thinking}>Cantar de novo</SingButton></div>
+      <div className="vozes"><SingButton off={busy || off}>Cantar de novo</SingButton></div>
       <span className="so-largo" />
     </Dock>
   );

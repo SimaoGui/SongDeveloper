@@ -18,11 +18,17 @@ export function Panel({ panel }: { panel: PanelName }) {
   const opener = useRef<Element | null>(null);
   const covers = () => veil.current !== null && getComputedStyle(veil.current).display !== "none";
 
-  // O foco entra no painel e, quando ele fecha, volta para quem o abriu.
+  // O foco entra no painel, também quando ele passa a mostrar outra parte.
+  const shown = panel === "som" ? part?.id : panel;
+  useLayoutEffect(() => {
+    const element = aside.current;
+    if (!element || element.contains(document.activeElement)) return;
+    opener.current = document.activeElement;
+    element.focus({ preventScroll: true });
+  }, [shown]);
+  // Quando fecha, o foco volta para quem o abriu.
   useLayoutEffect(() => {
     const element = aside.current!;
-    opener.current ??= document.activeElement;
-    element.focus({ preventScroll: true });
     return () => {
       if (document.activeElement !== veil.current && !element.contains(document.activeElement)) return;
       queueMicrotask(() => {

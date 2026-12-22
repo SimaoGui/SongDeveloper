@@ -2,7 +2,6 @@ import { INSTRUMENT_LABELS, loopBeats, midiToPitch, phraseBars, pitchToMidi, rep
 import type { Recording } from "@songdev/listen";
 import { fitToLoop, pastLoop, suggestKey, type Fit, type Help, type Placing, type SingMode } from "../mic/analyse.ts";
 import { listener } from "../mic/listener.ts";
-import { voiceTrace } from "../mic/trace.ts";
 import { hasKey } from "../ui/instruments.ts";
 import { currentEngine } from "./audio.ts";
 import { useSettings } from "./settings.ts";
@@ -24,7 +23,7 @@ export async function measure(recording: Recording, mode: SingMode, placing: Pla
     const known = hasKey(song) ? song.key : null;
     const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined);
     const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing), fromFirst: false };
-    return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", ...fitToLoop(heard, fit) };
+    return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", after: useStudio.getState().log.at(-1)?.id ?? 0, ...fitToLoop(heard, fit) };
   } catch (error) {
     console.warn("detector", error);
     showNotice(NOT_HEARD);
@@ -35,7 +34,7 @@ export async function measure(recording: Recording, mode: SingMode, placing: Pla
 // ---------- Ouvir ----------
 
 /** Põe o canto no som como uma parte provisória. A frase se repete até encher o loop, como vai ficar na música. */
-function previewTake(): void {
+export function previewTake(): void {
   const { take } = get();
   if (!take) return;
   const { notes, hits } = take.capture;
@@ -183,17 +182,22 @@ useStudio.subscribe(({ song }, before) => {
   const { take } = get();
   if (!take || song.loopBars === before.song.loopBars) return;
   update(take, { fit: { ...take.fit, loopBeats: loopBeats(song) } });
-  previewTake();
+  if (get().step === "idle") previewTake();
 });
+
+/** Tira o canto do som sem jogá-lo fora. */
+export function hushTake(): void {
+  if (!get().take) return;
+  stopVoice();
+  const engine = currentEngine();
+  engine?.setPreview(null);
+  // Sem nenhuma parte, só a prévia tocava.
+  if (useStudio.getState().song.parts.length === 0) { engine?.pause(); engine?.rewind(); }
+}
 
 /** Quando o canto virou parte da música, a prévia segue soando até a parte entrar na próxima volta. */
 export function discardTake(accepted = false): void {
   if (!get().take) return;
-  stopVoice();
-  const engine = currentEngine();
-  if (accepted) engine?.retirePreview(); else engine?.setPreview(null);
-  // Sem nenhuma parte, só a prévia tocava.
-  if (!accepted && useStudio.getState().song.parts.length === 0) { engine?.pause(); engine?.rewind(); }
-  voiceTrace.clear();
+  if (accepted) { stopVoice(); currentEngine()?.retirePreview(); } else hushTake();
   set({ take: null, picked: null });
 }
