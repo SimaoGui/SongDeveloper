@@ -5,7 +5,7 @@ import {
 import { toolDeclarations } from "@songdev/core";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
-import { BrainError, redact } from "./errors.ts";
+import { BrainError, CancelledError, redact } from "./errors.ts";
 import { buildUserMessage, SYSTEM_PROMPT } from "./prompt.ts";
 
 /** Preço por milhão de tokens em dólares, consultado em aistudio.google.com/docs/pricing em dezembro de 2026. */
@@ -53,7 +53,7 @@ export class HeliumBrain implements Brain {
   }
 
   async decide(input: BrainInput): Promise<BrainDecision> {
-    return readResponse(await this.#generate(this.#buildRequest(input)));
+    return readResponse(await this.#generate(this.#buildRequest(input), input.signal));
   }
 
   #buildRequest(input: BrainInput): GenerateContentParameters {
@@ -70,12 +70,15 @@ export class HeliumBrain implements Brain {
         toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.VALIDATED } },
         thinkingConfig: { thinkingLevel: THINKING_LEVELS[this.#thinking] },
         maxOutputTokens: MAX_OUTPUT_TOKENS,
+        // Ligado, o padrão do SDK, uma resposta em pedaços vira vários pedidos cobrados.
+        automaticContinuation: false,
       },
     };
   }
 
-  async #generate(request: GenerateContentParameters): Promise<GenerateContentResponse> {
-    const signal = AbortSignal.timeout(this.#timeoutMs);
+  async #generate(request: GenerateContentParameters, cancelled?: AbortSignal): Promise<GenerateContentResponse> {
+    const deadline = AbortSignal.timeout(this.#timeoutMs);
+    const signal = cancelled ? AbortSignal.any([deadline, cancelled]) : deadline;
     const attempt = () => this.#client.models.generateContent({ ...request, config: { ...request.config, abortSignal: signal } });
     try {
       try {
@@ -86,7 +89,8 @@ export class HeliumBrain implements Brain {
         return await attempt();
       }
     } catch (error) {
-      throw signal.aborted
+      if (cancelled?.aborted) throw new CancelledError();
+      throw deadline.aborted
         ? new BrainError("O Helium demorou demais para responder. Tente de novo.", 504, `sem resposta em ${this.#timeoutMs} ms`)
         : this.#explain(error);
     }
@@ -104,7 +108,8 @@ export class HeliumBrain implements Brain {
     if (status === 404) return new BrainError(`O modelo ${this.model} não está disponível para esta chave. Confira GEMINI_HELIUM_MODEL no arquivo .env.`, 502, detail);
     if (status === undefined) return new BrainError("Não consegui falar com o Gemini. Confira a internet e tente de novo.", 502, detail);
     if (status >= 500) return new BrainError("O Gemini está com problemas agora. Tente de novo em instantes.", 502, detail);
-    return new BrainError("O Gemini recusou este pedido. Tente dizer de outro jeito.", 502, detail);
+    // Região sem suporte, modelo que não aceita uma opção, cota não configurada: repetir a frase não resolve.
+    return new BrainError("O Gemini não aceitou a configuração do app. Não é problema do seu pedido: veja o motivo na janela do servidor.", 502, detail);
   }
 }
 
@@ -119,24 +124,27 @@ function isTemporary(error: unknown): boolean {
   return status === undefined || status === 429 || status >= 500;
 }
 
+const COMPLETE: ReadonlySet<FinishReason | undefined> = new Set([undefined, FinishReason.FINISH_REASON_UNSPECIFIED, FinishReason.STOP]);
+const REFUSED: ReadonlySet<FinishReason | undefined> = new Set([
+  FinishReason.SAFETY, FinishReason.RECITATION, FinishReason.LANGUAGE, FinishReason.BLOCKLIST, FinishReason.PROHIBITED_CONTENT,
+  FinishReason.SPII, FinishReason.ESCALATION, FinishReason.PUP_LIMITED_DISABLED, FinishReason.MODEL_ARMOR,
+]);
+
 function readResponse(response: GenerateContentResponse): BrainDecision {
+  const usage = readUsage(response.usageMetadata);
   const candidate = response.candidates?.[0];
-  const parts = candidate?.content?.parts ?? [];
+  const reason = candidate?.finishReason;
+  if (response.promptFeedback?.blockReason || REFUSED.has(reason)) return { calls: [], text: "Não posso atender esse pedido. Tente dizer de outro jeito.", usage };
+  // As funções que chegaram antes do corte fariam só uma parte do pedido, sem ninguém saber.
+  if (!COMPLETE.has(reason)) return { calls: [], text: "Eu me enrolei nesse pedido. Pode repetir, ou pedir uma coisa de cada vez?", usage };
+
   const calls: ToolCall[] = [];
   const texts: string[] = [];
-  for (const part of parts) {
+  for (const part of candidate?.content?.parts ?? []) {
     if (part.functionCall) calls.push({ tool: part.functionCall.name ?? "", args: part.functionCall.args ?? {} });
     else if (part.text && !part.thought) texts.push(part.text);
   }
-  const usage = readUsage(response.usageMetadata);
-  const text = texts.join("").trim();
-  if (calls.length > 0 || text) return { calls, text: text || undefined, usage };
-
-  const reason = candidate?.finishReason;
-  const broken = reason === FinishReason.MALFORMED_FUNCTION_CALL || reason === FinishReason.MALFORMED_RESPONSE || reason === FinishReason.UNEXPECTED_TOOL_CALL;
-  if (broken || reason === FinishReason.MAX_TOKENS) return { calls, text: "Eu me enrolei nesse pedido. Pode repetir, ou pedir uma coisa de cada vez?", usage };
-  if (response.promptFeedback?.blockReason || (reason && reason !== FinishReason.STOP)) return { calls, text: "Não posso atender esse pedido. Tente dizer de outro jeito.", usage };
-  return { calls, usage };
+  return { calls, text: texts.join("").trim() || undefined, usage };
 }
 
 function readUsage(meta: GenerateContentResponse["usageMetadata"]): BrainDecision["usage"] {

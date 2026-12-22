@@ -41,6 +41,19 @@ describe("frases em português, com teclado, baixo e bateria na música", () => 
     ["o teclado base menos escuro", [mix("teclado-base", { darkness: 0 })]],
     ["coloca bastante reverb no teclado", [mix("teclado-base", { reverb: 0.55 })]],
     ["põe eco no baixo e tira o reverb da bateria", [mix("baixo", { echo: 0.25 }), mix("bateria", { reverb: 0 })]],
+    ["não quero mais o baixo", [mix("baixo", { muted: true })]],
+    ["Não quero mais baixo", [mix("baixo", { muted: true })]],
+    ["não quero bateria", [mix("bateria", { muted: true })]],
+    ["eu não quero o baixo e a bateria", [mix("baixo", { muted: true }), mix("bateria", { muted: true })]],
+    ["não quero mais eco no teclado", [mix("teclado-base", { echo: 0 })]],
+    ["apaga a bateria, não quero mais ela", [{ tool: "remove_part", args: { part_id: "bateria" } }]],
+    ["não, abaixa o baixo", [mix("baixo", { volume_change_db: -5 })]],
+    ["tira tudo menos a bateria", [mix("teclado-base", { muted: true }), mix("baixo", { muted: true })]],
+    ["tira tudo, menos a bateria e o baixo", [mix("teclado-base", { muted: true })]],
+    ["abaixa tudo exceto o teclado base e acelera", [mix("baixo", { volume_change_db: -5 }), mix("bateria", { volume_change_db: -5 }), song({ bpm: 121 })]],
+    ["apaga todos menos o baixo", [{ tool: "remove_part", args: { part_id: "teclado-base" } }, { tool: "remove_part", args: { part_id: "bateria" } }]],
+    ["toca tudo menos o baixo", [mix("baixo", { muted: true })]],
+    ["deixa o teclado mais escuro, menos reverb", [mix("teclado-base", { darkness: 0.3 }), mix("teclado-base", { reverb: 0 })]],
     ["apaga o baixo", [{ tool: "remove_part", args: { part_id: "baixo" } }]],
     ["sobe o teclado uma oitava", [edit("teclado-base", { operation: "transpose", semitones: 12 })]],
     ["desce o baixo meio tom", [edit("baixo", { operation: "transpose", semitones: -1 })]],
@@ -83,9 +96,16 @@ describe("frases em português, com teclado, baixo e bateria na música", () => 
       ["abaixa as cordas", /Não achei cordas/], ["velocidade 500", /50 a 220/], ["loop de 3 compassos", /1, 2, 4 ou 8/],
       ["muda o andamento", /Para quantos BPM/], ["muda aquela nota", /Qual nota/], ["sobe a bateria uma oitava", /não tem notas/], ["qual é o tom?", /Lá menor, a 110 BPM/],
       ["deixa mais quente", /Em qual parte\? A música tem: teclado base, baixo, bateria/], ["bom dia", /Sem a chave do Gemini/], ["gostei do teclado", /Sem a chave/],
+      ["não quero mais as cordas", /Não achei cordas/], ["tira tudo menos a guitarra", /Não achei guitarra/], ["tira tudo menos o que eu cantei", /quem fica de fora/],
     ];
     for (const [text, message] of cases) expect(await decide(text)).toMatchObject({ calls: [], text: expect.stringMatching(message) });
     expect((await decide("abaixa o baixo e tira as cordas")).calls).toMatchObject([mix("baixo", {}), { tool: "ask_user", args: { question: "Não achei cordas na música." } }]);
+  });
+
+  it("não arrisca o contrário quando o pedido tem um “não” que não entende", async () => {
+    for (const text of ["não abaixa o baixo", "não tira a bateria", "não quero o teclado tão escuro", "abaixa tudo mas não a bateria", "não mexe no baixo e aumenta o teclado", "nunca mais toca a bateria"]) {
+      expect(await decide(text, band, { capture: sung })).toEqual({ calls: [], text: expect.stringMatching(/Sem a chave do Gemini.*“não”/) });
+    }
   });
 
   it("usa a parte selecionada quando nenhuma é citada", async () => {
@@ -111,9 +131,9 @@ describe("canto no modo sem chave", () => {
     expect(once!.args).not.toHaveProperty("repeat_bars");
   });
 
-  it("convida a cantar quando a pessoa diz que vai mostrar", async () => {
-    for (const text of ["um teclado base, com arpejo, dedilhando assim", "uma bateria assim: tum tá tum", "vou cantar um baixo"]) {
-      expect((await decide(text)).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: true } }]);
+  it("pede só o canto, e diz qual botão apertar, quando a pessoa quer mostrar", async () => {
+    for (const text of ["um teclado base, com arpejo, dedilhando assim", "uma bateria assim: tum tá tum", "vou cantar um baixo", "abaixa a bateria e coloca um baixo assim", "tira o teclado e refaz o baixo assim"]) {
+      expect((await decide(text)).calls).toMatchObject([{ tool: "ask_user", args: { question: expect.stringContaining("Aperte “Cantar”"), needs_capture: true } }]);
     }
     expect((await decide("uma bateria assim", undefined, { capture: sung })).calls).toMatchObject([{ tool: "ask_user", args: { needs_capture: true } }]);
   });

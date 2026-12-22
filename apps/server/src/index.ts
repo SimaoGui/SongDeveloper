@@ -5,7 +5,8 @@ import { OfflineBrain } from "./offline.ts";
 
 export type * from "./brain.ts";
 export { createApp, type AppOptions } from "./app.ts";
-export { BrainError, createLog, redact, RequestError, type Log } from "./errors.ts";
+export { BrainError, CancelledError, createLog, redact, RequestError, type Log } from "./errors.ts";
+export { partIdFor } from "./ids.ts";
 export { HeliumBrain, type GenAiClient, type HeliumOptions } from "./helium.ts";
 export { OfflineBrain } from "./offline.ts";
 export { buildUserMessage, SYSTEM_PROMPT } from "./prompt.ts";

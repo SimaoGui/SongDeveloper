@@ -8,7 +8,7 @@ import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import type { Brain } from "./brain.ts";
-import { BrainError, createLog, describeError, RequestError, type Log } from "./errors.ts";
+import { BrainError, CancelledError, createLog, describeError, RequestError, type Log } from "./errors.ts";
 import { decodeWavBase64, listSamples, saveSample } from "./samples.ts";
 import type { SongStore } from "./store.ts";
 import { runCommand, runTurn } from "./turn.ts";
@@ -87,7 +87,7 @@ export function createApp({ brain, store, samplesDir, webDist, log = createLog()
 
   app.get("/api/health", (c) => c.json<Health>({ ok: true, brain: brain.kind, model: brain.model }));
   app.get("/api/song", (c) => c.json(store.view()));
-  app.post("/api/turn", limit(AUDIO_BODY), async (c) => c.json(await runTurn(deps, await readBody(c, TurnRequestSchema))));
+  app.post("/api/turn", limit(AUDIO_BODY), async (c) => c.json(await runTurn(deps, await readBody(c, TurnRequestSchema), c.req.raw.signal)));
   app.post("/api/command", limit(MB), async (c) => c.json(await runCommand(deps, await readBody(c, CommandRequestSchema))));
   app.get("/api/samples", async (c) => c.json(await listSamples(samplesDir)));
   app.post("/api/samples", limit(AUDIO_BODY), async (c) => {
@@ -108,9 +108,11 @@ export function createApp({ brain, store, samplesDir, webDist, log = createLog()
   app.notFound((c) => c.text("Página não encontrada. Com npm run dev, a tela abre no endereço que o Vite mostra no terminal.", 404));
 
   app.onError((error, c) => {
+    // A página já foi embora e não lê esta resposta.
+    if (error instanceof CancelledError) return c.json<ApiError>({ error: error.message }, 408);
     if (error instanceof RequestError) return c.json<ApiError>({ error: error.message }, error.status);
     if (error instanceof BrainError) {
-      log(`Falha na IA (${error.status}): ${error.detail ?? error.message}`);
+      log(`Falha na IA. ${describeError(error)}`);
       return c.json<ApiError>({ error: error.message }, error.status);
     }
     log(`Erro inesperado em ${c.req.method} ${c.req.path}. ${describeError(error)}`);

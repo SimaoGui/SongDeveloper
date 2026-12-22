@@ -1,9 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { serve } from "@hono/node-server";
 import type { ApiError, TurnResponse } from "@songdev/core";
 import { describe, expect, it } from "vitest";
-import { BrainError, createApp, createLog, OfflineBrain, type Brain } from "../src/index.ts";
-import { bass, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
+import { BrainError, createApp, createLog, OfflineBrain, SongStore, type Brain, type BrainInput } from "../src/index.ts";
+import { bass, breakDisk, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
 
 const KEY = "AIzaSyTESTE-chave_que-nao_existe_0123456";
 
@@ -141,11 +142,56 @@ describe("outros sites abertos no navegador", () => {
   });
 });
 
+describe("página que desiste ou disco que falha", () => {
+  it("cancela a IA e não muda a música quando a conexão cai no meio", async () => {
+    let seen: AbortSignal | undefined;
+    const waits = (input: BrainInput) => new Promise<{ calls: ReturnType<typeof bass>[] }>((done) => {
+      seen = input.signal;
+      seen!.addEventListener("abort", () => done({ calls: [bass()] }));
+    });
+    const { app, store, logs } = await setup(fakeBrain(waits));
+    const before = store.song;
+    const server = await new Promise<ReturnType<typeof serve>>((ready) => { const s = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => ready(s)); });
+    try {
+      const { port } = server.address() as { port: number };
+      const leaving = fetch(`http://127.0.0.1:${port}/api/turn`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "um baixo", context }), signal: AbortSignal.timeout(100),
+      });
+      await expect(leaving).rejects.toThrow();
+      await expect.poll(() => seen?.aborted).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(store.song).toBe(before);
+      expect(logs).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("GET /api/song e os comandos dizem que a última versão não foi salva", async () => {
+    const dir = await temporaryDir();
+    const store = await SongStore.open({ dir, log: () => {} });
+    const app = createApp({ brain: new OfflineBrain(), store, samplesDir: dir, log: () => {} });
+    const change = async (bpm: number) => (await app.request("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call("set_song", { bpm })) })).json();
+    const fixDisk = await breakDisk(dir);
+    expect(await change(90)).toMatchObject({ song: { bpm: 90 }, unsaved: true });
+    expect(await (await app.request("/api/song")).json()).toMatchObject({ song: { bpm: 90 }, unsaved: true });
+    await fixDisk();
+    expect(await change(91)).not.toHaveProperty("unsaved");
+    expect(await (await app.request("/api/song")).json()).not.toHaveProperty("unsaved");
+  });
+});
+
 describe("erros internos", () => {
   it("repassa o erro amigável da IA com o status certo", async () => {
-    const { post, store } = await setup(fakeBrain(() => { throw new BrainError("O Helium demorou demais.", 504, `chave ${KEY}`); }));
+    const wrong = { calls: [call("mix_part", { part_id: "x", muted: true })] };
+    const fails = (): never => { throw new BrainError("O Helium demorou demais.", 504, `motivo técnico, chave ${KEY}`); };
+    const { post, store, logs } = await setup(fakeBrain(fails, wrong, fails));
     const res = await post("/api/turn", { text: "oi", context });
     expect([res.status, await error(res)]).toEqual([504, "O Helium demorou demais."]);
+    await post("/api/turn", { text: "oi", context });
+    // A tela manda olhar esta janela: o motivo precisa estar aqui também quando é a segunda tentativa que falha.
+    expect(logs).toHaveLength(2);
+    for (const line of logs) expect(line).toContain("504: motivo técnico, chave [chave]");
     expect(store.view().canUndo).toBe(false);
   });
 

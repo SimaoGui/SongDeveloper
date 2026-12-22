@@ -15,6 +15,8 @@ export class SongStore {
   #log: Log;
   #saving: Promise<void> = Promise.resolve();
   #saved: Song;
+  /** O disco falhou e a versão atual só existe na memória. */
+  #unsaved = false;
 
   private constructor(song: Song, file: string, log: Log) {
     this.#history = startHistory(song);
@@ -33,7 +35,7 @@ export class SongStore {
   get song(): Song { return this.#history.present; }
   view(): SongView {
     const { past, present, future } = this.#history;
-    return { song: present, canUndo: past.length > 0, canRedo: future.length > 0 };
+    return { song: present, canUndo: past.length > 0, canRedo: future.length > 0, ...(this.#unsaved && { unsaved: true }) };
   }
 
   /**
@@ -43,20 +45,22 @@ export class SongStore {
   async update<T>(change: (history: SongHistory) => { history: SongHistory; result: T }): Promise<{ result: T; view: SongView }> {
     const { history, result } = change(this.#history);
     this.#history = history;
-    const view = this.view();
+    // A resposta mostra esta mudança, mesmo que outra entre enquanto o disco grava.
+    const { song, canUndo, canRedo } = this.view();
     await this.flush();
-    return { result, view };
+    return { result, view: { song, canUndo, canRedo, ...(this.#unsaved && { unsaved: true }) } };
   }
 
   /** Espera a versão mais recente chegar ao disco. */
   flush(): Promise<void> {
     this.#saving = this.#saving.then(async () => {
       const song = this.#history.present;
-      if (song === this.#saved) return;
       try {
-        await writeAtomic(this.#file, JSON.stringify(song, null, 2));
+        if (song !== this.#saved) await writeAtomic(this.#file, JSON.stringify(song, null, 2));
         this.#saved = song;
+        this.#unsaved = false;
       } catch (error) {
+        this.#unsaved = true;
         // A música continua certa na memória; a próxima mudança tenta salvar de novo.
         this.#log(`Não consegui salvar a música em ${this.#file}. ${describeError(error)}`);
       }

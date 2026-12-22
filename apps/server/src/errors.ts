@@ -37,4 +37,11 @@ export const createLog = (secrets: readonly string[] = [], write: Log = console.
   (message) => write(redact(message, secrets));
 
 export const describeError = (error: unknown): string =>
-  error instanceof Error ? error.stack ?? `${error.name}: ${error.message}` : String(error);
+  error instanceof BrainError ? `${error.message} (${error.status}: ${error.detail ?? "sem detalhe"})`
+  : error instanceof Error ? error.stack ?? `${error.name}: ${error.message}` : String(error);
+
+/** Quem pediu já foi embora: ninguém espera a resposta e a música não muda. */
+export class CancelledError extends Error {
+  override readonly name = "CancelledError";
+  constructor() { super("O pedido foi cancelado. A música continua como estava."); }
+}

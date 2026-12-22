@@ -11,11 +11,28 @@ describe("instruções do Helium", () => {
     const notes = calls.flatMap((c) => (c.args as { notes?: Note[] }).notes ?? []);
     expect(notes.length).toBeGreaterThan(20);
     for (const n of notes) expect(isInKey(pitchToMidi(n.pitch)!, { tonic: "A", mode: "minor" })).toBe(true);
+    let withCapture = 0;
     for (const { situation, calls } of PROMPT_EXAMPLES) {
-      if (!situation.startsWith("capture has")) continue;
+      if (!situation.includes("capture has")) continue;
+      withCapture++;
       expect(calls[0]!.args).toMatchObject({ events_from: "captured" });
-      expect(Object.keys(calls[0]!.args as object)).not.toEqual(expect.arrayContaining(["notes"]));
+      expect(calls[0]!.args).not.toHaveProperty("notes");
+      expect(calls[0]!.args).not.toHaveProperty("hits");
     }
+    expect(withCapture).toBeGreaterThanOrEqual(2);
+  });
+
+  it("nos exemplos em que falta o canto, só pergunta e diz qual botão apertar", () => {
+    const asking = PROMPT_EXAMPLES.filter((e) => e.calls.some((c) => (c.args as { needs_capture?: boolean }).needs_capture));
+    expect(asking.length).toBeGreaterThanOrEqual(2);
+    for (const { calls } of asking) expect(calls).toMatchObject([{ tool: "ask_user", args: { question: expect.stringContaining("Aperte “Cantar”") } }]);
+    expect(SYSTEM_PROMPT).toContain("send only ask_user with needs_capture=true");
+  });
+
+  it("explica tom definido, repetição e som de sintetizador no baixo", () => {
+    expect(SYSTEM_PROMPT).toMatch(/"som de sintetizador" on a bass part = bass_synth/);
+    expect(SYSTEM_PROMPT).toMatch(/key_set true means .* stay in it/);
+    expect(SYSTEM_PROMPT).toMatch(/repeat_bars on a part .* only_here=true/);
   });
 
   it("cita só funções que existem", () => {
@@ -35,6 +52,17 @@ describe("mensagem do pedido", () => {
     expect(text).toContain('"pitches_by_bar":["A","-","-","-"]');
     expect(text).toContain('{"playing":true,"playhead_beat":1.23,"selected_part":"baixo"}');
     expect(text).toContain("E4 (331.0 Hz)");
+  });
+
+  it("mostra se o tom foi escolhido, as partes que repetem e o tamanho da frase cantada", () => {
+    const melody = [["E4", 0], ["G#4", 1], ["B4", 2], ["E4", 3]].map(([pitch, startBeat]) => ({ pitch: pitch as string, startBeat: startBeat as number, beats: 1, velocity: 0.8 }));
+    const capture = { notes: melody, hits: [{ drum: "kick" as const, startBeat: 0, velocity: 1 }, { drum: "snare" as const, startBeat: 5, velocity: 1 }] };
+    expect(buildUserMessage({ song, text: "x", context })).toContain('"key_set":false');
+    const sungSong = songWith([call("add_part", { name: "teclado", instrument: "piano", events_from: "captured", repeat_bars: 1 })], undefined, capture);
+    const text = buildUserMessage({ song: sungSong, text: "x", context, capture });
+    expect(text).toContain('"key":{"tonic":"E","mode":"major"},"key_set":true');
+    expect(text).toContain('"repeat_bars":1');
+    expect(text).toMatch(/"notes":\{"count":4,"phrase_bars":1.*"hits":\{"count":2,"phrase_bars":2/);
   });
 
   it("não aceita seleção de parte que não existe e diferencia captura vazia de ausente", () => {

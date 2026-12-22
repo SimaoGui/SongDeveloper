@@ -1,9 +1,9 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { commit, emptySong, type Song } from "@songdev/core";
+import { commit, emptySong, undo, type Song } from "@songdev/core";
 import { describe, expect, it } from "vitest";
 import { SongStore } from "../src/index.ts";
-import { bass, songWith, sung, temporaryDir, call } from "./helpers.ts";
+import { bass, breakDisk, call, songWith, sung, temporaryDir } from "./helpers.ts";
 
 const set = (store: SongStore, song: Song) => store.update((h) => ({ history: commit(h, song), result: null }));
 
@@ -46,17 +46,26 @@ describe("música salva", () => {
     expect(JSON.parse(await readFile(join(dir, "song.json"), "utf8")).bpm).toBe(89);
   });
 
-  it("avisa e continua se o disco falhar, e salva na próxima vez", async () => {
+  it("se o disco falhar, continua na memória e avisa até conseguir salvar", async () => {
     const dir = await temporaryDir();
-    const file = join(dir, "song.json");
     const logs: string[] = [];
     const store = await SongStore.open({ dir, log: (m) => logs.push(m) });
-    await mkdir(join(file, "ocupado"), { recursive: true });
-    await set(store, { ...emptySong(), bpm: 70 });
-    expect(store.song.bpm).toBe(70);
+    const fixDisk = await breakDisk(dir);
+    expect((await set(store, { ...emptySong(), bpm: 70 })).view).toMatchObject({ song: { bpm: 70 }, canUndo: true, unsaved: true });
+    expect(store.view()).toMatchObject({ song: { bpm: 70 }, unsaved: true });
     expect(logs).toHaveLength(1);
-    await rm(file, { recursive: true });
-    await set(store, { ...emptySong(), bpm: 71 });
-    expect(JSON.parse(await readFile(file, "utf8")).bpm).toBe(71);
+    await fixDisk();
+    expect((await set(store, { ...emptySong(), bpm: 71 })).view).not.toHaveProperty("unsaved");
+    expect(store.view()).not.toHaveProperty("unsaved");
+    expect(JSON.parse(await readFile(join(dir, "song.json"), "utf8")).bpm).toBe(71);
+  });
+
+  it("desfazer até a versão que está no disco também encerra o aviso", async () => {
+    const dir = await temporaryDir();
+    const store = await SongStore.open({ dir, log: () => {} });
+    await breakDisk(dir);
+    await set(store, { ...emptySong(), bpm: 70 });
+    const { view } = await store.update((h) => ({ history: undo(h)!, result: null }));
+    expect(view).toEqual({ song: emptySong(), canUndo: false, canRedo: true });
   });
 });

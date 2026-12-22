@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BrainError, runCommand, runTurn, type BrainInput } from "../src/index.ts";
-import { bass, beatboxed, call, context, fakeBrain, openStore, sung } from "./helpers.ts";
+import { BrainError, CancelledError, OfflineBrain, runCommand, runTurn, SongStore, type BrainInput } from "../src/index.ts";
+import { bass, beatboxed, breakDisk, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
 
 const usage = { inputTokens: 100, outputTokens: 10, usd: 0.001 };
 
@@ -89,7 +89,76 @@ describe("pedido da pessoa", () => {
   });
 });
 
+describe("falta cantar", () => {
+  const drums = call("add_part", { name: "bateria", instrument: "drum_kit", events_from: "written", hits: [{ drum: "kick", startBeat: 0 }] });
+  const quieter = call("mix_part", { part_id: "bateria", volume_change_db: -5 });
+  const sungBass = call("add_part", { name: "baixo", instrument: "bass_electric", events_from: "captured" });
+  const asks = call("ask_user", { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: true });
+  const withDrums = async () => {
+    const store = await openStore();
+    await runCommand({ brain: fakeBrain(), store }, drums);
+    return store;
+  };
+  const text = "abaixa a bateria e põe um baixo assim";
+
+  it("só pergunta, e o reenvio com o canto faz tudo uma vez só", async () => {
+    const store = await withDrums();
+    const before = store.view();
+    const brain = fakeBrain({ calls: [quieter, call("transport", { action: "play" }), call("ask_user", { question: "Mais alguma coisa?" }), asks], usage }, { calls: [quieter, sungBass] });
+    const r = await runTurn({ brain, store }, { text, context });
+    expect(r).toMatchObject({ ...before, needsCapture: true, question: "Aperte “Cantar” e mostre o baixo.", say: "Aperte “Cantar” e mostre o baixo.", usage });
+    expect(r.actions).toEqual([{ ...asks, ok: true, message: "Aperte “Cantar” e mostre o baixo." }]);
+    expect(r.transport).toBeUndefined();
+    expect(store.view()).toEqual(before);
+
+    const sent = await runTurn({ brain, store }, { text, context, capture: sung });
+    expect(sent.song.parts).toMatchObject([{ id: "bateria", volumeDb: -11 }, { id: "baixo", source: "canto" }]);
+    expect(store.history.past).toHaveLength(2);
+  });
+
+  it("não guarda nem o que deu certo antes da segunda tentativa", async () => {
+    const store = await withDrums();
+    const before = store.view();
+    const r = await runTurn({ brain: fakeBrain({ calls: [quieter, bass("pad"), sungBass] }, { calls: [asks] }), store }, { text, context });
+    expect(r).toMatchObject({ needsCapture: true, actions: [{ tool: "ask_user" }] });
+    expect(store.view()).toEqual(before);
+    expect(store.reservedIds.size).toBe(0);
+  });
+
+  it("vale também no modo sem chave", async () => {
+    const store = await withDrums();
+    const deps = { brain: new OfflineBrain(), store };
+    expect(await runTurn(deps, { text, context })).toMatchObject({ needsCapture: true, song: { parts: [{ volumeDb: -6 }] } });
+    expect((await runTurn(deps, { text, context, capture: sung })).song.parts).toMatchObject([{ volumeDb: -11 }, { source: "canto" }]);
+  });
+
+  it("uma pergunta que não pede canto não segura o resto do pedido", async () => {
+    const store = await withDrums();
+    const r = await runTurn({ brain: fakeBrain({ calls: [quieter, call("ask_user", { question: "Qual teclado?" })] }), store }, { text: "x", context });
+    expect(r).toMatchObject({ question: "Qual teclado?", song: { parts: [{ volumeDb: -11 }] } });
+  });
+});
+
 describe("segunda tentativa", () => {
+  it("não repete o que já deu certo, mesmo com os argumentos em outra ordem ou com outras notas", async () => {
+    const wrong = call("mix_part", { part_id: "o-baixo", volume_change_db: -3 });
+    const quieter = call("mix_part", { part_id: "baixo", volume_change_db: -3 });
+    const store = await openStore();
+    const { name, instrument, events_from, notes } = bass().args as Record<string, unknown>;
+    await runTurn({ brain: fakeBrain({ calls: [bass(), wrong] }, { calls: [call("add_part", { notes, events_from, instrument, name }), quieter] }), store }, { text: "x", context });
+    expect(store.song.parts).toMatchObject([{ id: "baixo", volumeDb: -9 }]);
+
+    await runTurn({ brain: fakeBrain({ calls: [quieter, wrong] }, { calls: [call("mix_part", { volume_change_db: -3, part_id: "baixo" })] }), store }, { text: "x", context });
+    expect(store.song.parts).toMatchObject([{ id: "baixo", volumeDb: -12 }]);
+
+    // Achando que criava outra parte, o modelo também previu o id dela.
+    const other = call("add_part", { name: "Baixo", instrument: "bass_electric", events_from: "written", notes: [{ pitch: "E1", startBeat: 0, beats: 4 }] });
+    const fresh = await openStore();
+    const r = await runTurn({ brain: fakeBrain({ calls: [bass(), wrong] }, { calls: [other, call("mix_part", { part_id: "baixo-2", volume_change_db: -3 })] }), store: fresh }, { text: "x", context });
+    expect(r.song.parts).toMatchObject([{ id: "baixo", volumeDb: -9, notes: [{ pitch: "A1" }] }]);
+    expect(r.actions.every((a) => a.ok)).toBe(true);
+  });
+
   it("manda só o que falhou, já com a parte nova na música, e guarda tudo em uma versão", async () => {
     const store = await openStore();
     const wrong = call("mix_part", { part_id: "o-baixo", volume_change_db: -3 });
@@ -183,6 +252,72 @@ describe("pedidos ao mesmo tempo", () => {
     release();
     await first;
     expect(store.song.parts.map((p) => [p.id, p.muted])).toEqual([["baixo-2", false], ["baixo", true]]);
+  });
+});
+
+describe("partes de mesmo nome", () => {
+  it("cada pedido simultâneo mexe na parte que ele mesmo criou", async () => {
+    const store = await openStore();
+    const gates: (() => void)[] = [];
+    const slow = (calls: ReturnType<typeof bass>[]) => () => new Promise<{ calls: ReturnType<typeof bass>[] }>((done) => { gates.push(() => done({ calls })); });
+    const brain = fakeBrain(slow([bass()]), slow([bass(), call("mix_part", { part_id: "baixo", volume_change_db: -8 })]));
+    const turns = ["a", "b"].map((text) => runTurn({ brain, store }, { text, context }));
+    for (const open of gates) open();
+    const [, second] = await Promise.all(turns);
+    expect(store.song.parts.map((p) => [p.id, p.volumeDb])).toEqual([["baixo", -6], ["baixo-2", -14]]);
+    expect(second!.actions[1]).toMatchObject({ ok: true, args: { part_id: "baixo-2" } });
+  });
+
+  it("uma parte que já existia continua sendo ela", async () => {
+    const store = await openStore();
+    await runCommand({ brain: fakeBrain(), store }, bass());
+    const brain = fakeBrain({ calls: [bass(), call("mix_part", { part_id: "baixo", muted: true }), call("mix_part", { part_id: "baixo-2", solo: true })] });
+    await runTurn({ brain, store }, { text: "x", context });
+    expect(store.song.parts).toMatchObject([{ id: "baixo", muted: true, solo: false }, { id: "baixo-2", muted: false, solo: true }]);
+  });
+});
+
+describe("a pessoa desiste do pedido", () => {
+  it("não muda a música nem insiste, mesmo que a IA responda", async () => {
+    const store = await openStore();
+    const before = store.song;
+    const wrong = call("mix_part", { part_id: "x", muted: true });
+    const logs: string[] = [];
+    for (const abortAt of [1, 2]) {
+      const page = new AbortController();
+      const reply = (at: number) => () => { if (at === abortAt) page.abort(); return { calls: [bass(), wrong] }; };
+      const brain = fakeBrain(reply(1), reply(2));
+      await expect(runTurn({ brain, store, log: (m) => logs.push(m) }, { text: "x", context }, page.signal)).rejects.toThrow(CancelledError);
+      expect(brain.inputs).toHaveLength(abortAt);
+      expect(brain.inputs[0]).toMatchObject({ signal: page.signal });
+    }
+    expect(store.song).toBe(before);
+    expect(store.reservedIds.size).toBe(0);
+    expect(logs).toEqual([]);
+  });
+
+  it("nem chama a IA se a página já tinha ido embora", async () => {
+    const brain = fakeBrain();
+    await expect(runTurn({ brain, store: await openStore() }, { text: "x", context }, AbortSignal.abort())).rejects.toThrow(CancelledError);
+    expect(brain.inputs).toHaveLength(0);
+  });
+});
+
+describe("disco com problema", () => {
+  it("avisa em português quando a mudança ficou só na memória", async () => {
+    const dir = await temporaryDir();
+    const store = await SongStore.open({ dir, log: () => {} });
+    const fixDisk = await breakDisk(dir);
+    const brain = fakeBrain({ calls: [bass()] }, { calls: [call("transport", { action: "play" })] });
+    const r = await runTurn({ brain, store }, { text: "x", context });
+    expect(r).toMatchObject({ unsaved: true, song: { parts: [{ id: "baixo" }] }, say: expect.stringMatching(/^Adicionei baixo .*\. Atenção: não consegui salvar no disco\./) });
+    // Tocar não muda nada: a tela continua sabendo, mas a frase não se repete.
+    expect(await runTurn({ brain, store }, { text: "toca", context })).toMatchObject({ unsaved: true, say: "Tocando." });
+    expect(await runCommand({ brain, store }, call("set_song", { bpm: 90 }))).toMatchObject({ unsaved: true, say: expect.stringContaining("não consegui salvar no disco") });
+    await fixDisk();
+    const saved = await runCommand({ brain, store }, call("set_song", { bpm: 91 }));
+    expect(saved).not.toHaveProperty("unsaved");
+    expect(saved.say).toBe("Mudei: andamento em 91 BPM.");
   });
 });
 

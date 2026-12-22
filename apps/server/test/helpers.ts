@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyCommand, emptySong, isSongCommand, parseCommand, type Capture, type Song, type TurnRequest } from "@songdev/core";
@@ -17,6 +17,14 @@ export async function temporaryDir(): Promise<string> {
 }
 
 export const openStore = async (log: (m: string) => void = () => {}): Promise<SongStore> => SongStore.open({ dir: await temporaryDir(), log });
+
+/** Uma pasta no lugar do arquivo da música: toda gravação falha até chamar a função devolvida. */
+export async function breakDisk(dir: string): Promise<() => Promise<void>> {
+  const file = join(dir, "song.json");
+  await rm(file, { force: true });
+  await mkdir(join(file, "ocupado"), { recursive: true });
+  return () => rm(file, { recursive: true });
+}
 
 type Reply = Partial<BrainDecision> | ((input: BrainInput) => Partial<BrainDecision> | Promise<Partial<BrainDecision>>);
 /** Responde na ordem combinada e guarda o que recebeu. */

@@ -1,6 +1,6 @@
 import {
-  BPM_RANGE, isInKey, LOOP_BARS, pitchToMidi, TONICS, type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song,
-  phraseBars,
+  BPM_RANGE, isInKey, keyLabel, LOOP_BARS, loopBeats, phraseBars, pitchToMidi, TONICS,
+  type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song,
 } from "@songdev/core";
 import { arrange } from "./arrange.ts";
 import type { Brain, BrainDecision, BrainInput, ToolCall } from "./brain.ts";
@@ -8,6 +8,7 @@ import { partIdFor, plain } from "./ids.ts";
 
 const NEEDS_KEY = "Para eu entender a sua voz, falta colocar a chave do Gemini em GEMINI_API_KEY, no arquivo .env.";
 const HELP = "Sem a chave do Gemini eu só entendo pedidos simples, como “coloca uma bateria”, “abaixa o baixo” ou “desfaz”.";
+const HELP_NOT = "Sem a chave do Gemini eu me confundo com pedidos que dizem “não”. Diga só o que fazer, como “tira o baixo” ou “aumenta a bateria”.";
 
 /** Atende pedidos simples por escrito, sem IA, para experimentar o app sem chave. */
 export class OfflineBrain implements Brain {
@@ -54,6 +55,8 @@ const SPOKEN_NAMES: Record<string, string> = {
   flauta: "flauta", melodia: "melodia", violino: "violino", violinos: "violinos", contrabaixo: "contrabaixo",
 };
 const FAMILIES: InstrumentId[][] = [["bass_electric", "bass_synth"], ["electric_piano", "piano", "organ"], ["synth_lead", "synth_pad"]];
+const familyOf = (instrument: InstrumentId): InstrumentId[] => FAMILIES.find((f) => f.includes(instrument)) ?? [instrument];
+const notFound = (name: string): string => `Não achei ${name} na música.`;
 
 interface Mention { instrument: InstrumentId; name: string; index: number }
 function instrumentsIn(text: string): Mention[] {
@@ -73,7 +76,6 @@ const PITCH_CLASSES: Record<string, number> = { do: 0, re: 2, mi: 4, fa: 5, sol:
 const NOTE = "(do|re|mi|fa|sol|la|si)(?: (sustenido|bemol)|(#))?";
 const KEY_WITH_MODE = new RegExp(`\\b${NOTE} (maior|menor)\\b`);
 const KEY_AFTER_TOM = new RegExp(`\\btom\\b(?: da musica)? (?:para|pra|de|em) ${NOTE}$`);
-const TONIC_NAMES = ["Dó", "Dó#", "Ré", "Ré#", "Mi", "Fá", "Fá#", "Sol", "Sol#", "Lá", "Lá#", "Si"];
 
 function keyIn(text: string, mode: Mode): Key | null {
   const m = KEY_WITH_MODE.exec(text) ?? KEY_AFTER_TOM.exec(text);
@@ -101,6 +103,15 @@ const ADD = /\b(quero|queria|gostaria|preciso|coloca\w*|coloque|bota\w*|poe|ponh
 /** Um artigo indefinido antes do instrumento mostra que é parte nova: "um baixo", "uma linha de baixo". */
 const NEW = /\b(?:um|uma|outro|outra|num|numa) (?:(?:arpejo|acorde|solo|ritmo|levada|linha|base|melodia|riff|som) (?:de|com|no) )?(?:\w+ )?$/;
 
+const NEGATION = /\b(nao|nunca|jamais|nem)\b/;
+/** "não quero mais o baixo". O que vem depois precisa ser só o nome de uma parte ou de um efeito. */
+const UNWANTED = /^(?:(?:eu|agora|ja|tambem) )*nao (?:quero|queria|preciso)(?: mais)? (.+)$/;
+/** "tudo menos a bateria", "todos exceto o baixo". */
+const EXCEPT = /^(.*) (?:menos|exceto|fora|salvo) (.+)$/;
+/** "Quero ouvir tudo menos a bateria" não diz o que mudar: quem fica de fora é que se cala. */
+const KEEP = /^(?:(?:eu|agora|so|quero|deixa|toca|tocar|ouvir|escutar|mantem) )*(?:tudo|todos|todas|todo mundo)$/;
+const FILLER = /\b([oa]s?|uma?|ess[ae]s?|est[ae]s?|aquel[ae]s?|nenhuma?|de|d[oa]s?|em|n[oa]s?|mais|ouvir|escutar|som|linha|parte|musica|loop|aqui|agora)\b/g;
+
 /** "um pouco", sem quantidade, "muito". */
 const amount = (text: string, little: number, normal: number, much: number): number =>
   /\b(pouco|pouquinho|tiquinho|leve\w*|tico)\b/.test(text) ? little : /\b(muito|bem|bastante|demais)\b/.test(text) ? much : normal;
@@ -126,8 +137,10 @@ class Reader {
   #again: Action | undefined;
   /** Partes criadas neste pedido: "com arpejo" já entrou na hora de escrever as notas. */
   #added = new Set<Target>();
-  /** Nota citada em um trecho sem ação: "a última nota do teclado, sobe ela". */
+  /** Nota citada em um trecho sem ação: "a última nota do piano, desce ela". */
   #note: number | undefined;
+  /** Quem fica de fora em "tira tudo menos a bateria". */
+  #spared = new Set<Target>();
 
   constructor(input: BrainInput) {
     this.#input = input;
@@ -140,17 +153,22 @@ class Reader {
     this.#text = digits(plain(request.replace(/(^|\s)é(?=\s|$)/gi, " ")).replace(/["“”'!?:…]/g, " ").replace(/\s+/g, " ").trim())
       .replace(/\b(por favor|por gentileza|entao|ai|ne)\b/g, " ")
       // "mais baixo" fala de volume; sem trocar, pareceria o instrumento.
-      .replace(/\b(mais|bem|muito|tao) baix[oa]\b/g, "$1 quieto")
+      .replace(/(?<!\bnao (?:quero|queria|preciso) )\b(mais|bem|muito|tao) baix[oa]\b/g, "$1 quieto")
       .replace(/\s+/g, " ").trim();
     const clauses = this.#text.split(/\s*(?:[,;.]|\be tambem\b|\be depois\b|\bdepois\b|\bmas\b|\be\b)\s*/).filter(Boolean);
     const calls: ToolCall[] = [];
     const problems: string[] = [];
-    for (const clause of clauses) {
+    for (let i = 0; i < clauses.length; i++) {
+      let clause = clauses[i]!;
+      // "tira tudo, menos a bateria e o baixo" é um pedido só.
+      while (clauses[i + 1] && this.#continuesException(clause, clauses[i + 1]!)) clause += ` ${clauses[++i]}`;
       const reading = this.#clause(clause);
+      // Obedecer só ao resto do pedido poderia fazer o contrário do que a pessoa quer.
+      if (reading === HELP_NOT) return { calls: [], text: HELP_NOT };
       if (typeof reading === "string") problems.push(reading);
       else if (reading) calls.push(...reading);
-      // Falta o canto: o pedido inteiro volta junto com ele.
-      if (calls.at(-1)?.tool === "ask_user") return { calls };
+      // Falta o canto: o pedido inteiro volta junto com ele, então nada mais vai agora.
+      if (calls.at(-1)?.tool === "ask_user") return { calls: calls.slice(-1) };
     }
     const { capture } = this.#input;
     if (calls.length === 0 && problems.length === 0 && capture) {
@@ -164,10 +182,27 @@ class Reader {
   }
 
   #clause(c: string): Reading {
+    if (NEGATION.test(c) && c !== "nao" && !/\bnao era isso\b/.test(c)) {
+      const unwanted = UNWANTED.exec(c)?.[1];
+      // "Tira a guitarra, não quero mais ela" só dá o motivo do que já foi pedido.
+      if (unwanted && /^(el[ea]s?|isso)$/.test(unwanted)) return this.#again ? [] : this.#clause(`tira ${unwanted}`);
+      return unwanted && this.#isJustNames(unwanted, true) ? this.#clause(`tira ${unwanted}`) : HELP_NOT;
+    }
+    const exception = this.#exception(c);
+    if (exception) {
+      const { everything, spared } = exception;
+      if (!this.#isJustNames(spared)) return "Não entendi quem fica de fora. Diga o nome, como “tira tudo menos o baixo”.";
+      const { parts, missing } = this.#cite(spared);
+      if (missing) return missing;
+      if (KEEP.test(everything)) return parts.map((part) => ({ tool: "mix_part", args: { part_id: part.id, muted: true } }));
+      this.#spared = new Set(parts);
+      const reading = this.#clause(everything);
+      this.#spared.clear();
+      return reading;
+    }
     const mentions = instrumentsIn(c);
     if (/\b(qual|que|quantos?)\b.*\b(tom|bpm|andamento|velocidade)\b/.test(c)) {
-      const { key, bpm } = this.#song;
-      return `A música está em ${TONIC_NAMES[TONICS.indexOf(key.tonic)]} ${key.mode === "major" ? "maior" : "menor"}, a ${bpm} BPM.`;
+      return `A música está em ${keyLabel(this.#song.key)}, a ${this.#song.bpm} BPM.`;
     }
     if (/\b(do comeco|do inicio|recomeca\w*|reinicia\w*)\b|\bvolta (para o|pro|ao) (comeco|inicio)\b/.test(c)) return [{ tool: "transport", args: { action: "restart" } }];
     if (/^(para|pare|parar|pausa|pausar|pause|stop|espera)( (a musica|o som|o loop|tudo|agora|de tocar|um pou(co|quinho)|um instante))*$/.test(c)) return [{ tool: "transport", args: { action: "pause" } }];
@@ -188,6 +223,45 @@ class Reader {
       return key.tonic === tonic && key.mode === mode ? added : [change, ...added];
     }
     return this.#songChange(c) ?? this.#partChange(c, mentions);
+  }
+
+  /** Todas as partes citadas, a primeira que não existe e o que sobra do trecho sem esses nomes. */
+  #cite(c: string): { parts: Target[]; missing: string | undefined; rest: string } {
+    const parts = new Set<Target>();
+    let missing: string | undefined;
+    let rest = ` ${c} `;
+    for (const part of [...this.#parts].sort((a, b) => b.name.length - a.name.length)) {
+      const name = ` ${plain(part.name)} `;
+      if (!rest.includes(name)) continue;
+      parts.add(part);
+      rest = rest.replaceAll(name, "  ");
+    }
+    for (const { instrument, name, pattern } of INSTRUMENT_WORDS) {
+      const found = pattern.exec(rest)?.[0];
+      if (!found) continue;
+      rest = rest.replace(found, " ");
+      const same = this.#parts.filter((p) => p.instrument === instrument);
+      const similar = same.length > 0 ? same : this.#parts.filter((p) => familyOf(instrument).includes(p.instrument));
+      if (similar.length === 0) missing ??= notFound(SPOKEN_NAMES[found] ?? name);
+      for (const part of similar) parts.add(part);
+    }
+    return { parts: [...parts], missing, rest: rest.replace(FILLER, " ").trim() };
+  }
+
+  #isJustNames(c: string, orEffect = false): boolean {
+    const dry = c.replace(REVERB, " ").replace(ECHO, " ");
+    const { parts, missing, rest } = this.#cite(orEffect ? dry : c);
+    return rest === "" && (parts.length > 0 || missing !== undefined || (orEffect && dry !== c));
+  }
+
+  /** Separa "tira tudo" de "a bateria". Em "tudo menos escuro" ninguém fica de fora. */
+  #exception(c: string): { everything: string; spared: string } | null {
+    const [, everything = "", spared = ""] = EXCEPT.exec(c) ?? [];
+    return ALL.test(everything) && (/^(?:[oa]s?|n[oa]s?) /.test(spared) || this.#isJustNames(spared)) ? { everything, spared } : null;
+  }
+
+  #continuesException(clause: string, next: string): boolean {
+    return this.#exception(clause) ? this.#isJustNames(next) : /^(?:menos|exceto|fora|salvo) /.test(next) && this.#exception(`${clause} ${next}`) !== null;
   }
 
   /** Andamento e tamanho do loop. */
@@ -258,7 +332,7 @@ class Reader {
       if (/\bacordes?\b/.test(c)) return this.#addWithMix(c, { instrument: "piano", name: "piano", index: 0 });
     }
     if (CHANGE.test(c) && /\bnota\b/.test(c)) return "Qual nota, e de qual instrumento? Escreva, por exemplo, “a última nota do teclado mais aguda”.";
-    // "O teclado saiu torto, ajusta no tempo": a ação vem no trecho seguinte.
+    // "O violão ficou fora do tempo, acerta ele": a ação vem no trecho seguinte.
     const target = mention && this.#resolve(c);
     if (target && typeof target !== "string") this.#last = target;
     return null;
@@ -310,7 +384,7 @@ class Reader {
     if (target && !ALL.test(c)) {
       return target.instrument === "drum_kit" ? "A bateria não tem notas para subir ou descer." : [edit(target, { operation: "transpose", semitones })];
     }
-    const melodic = this.#parts.filter((p) => p.instrument !== "drum_kit");
+    const melodic = this.#everyone().filter((p) => p.instrument !== "drum_kit");
     const calls = melodic.map((p) => edit(p, { operation: "transpose", semitones }));
     if (semitones % 12 !== 0) {
       const tonic = TONICS[(TONICS.indexOf(this.#song.key.tonic) + semitones + 48) % 12]!;
@@ -365,7 +439,7 @@ class Reader {
     const captured = (drums ? capture?.hits.length : capture?.notes.length) ?? 0;
     this.#again = undefined;
     if (captured === 0 && SHOWN.test(this.#text)) {
-      const question = drums ? "Pode fazer a batida com a boca que eu escuto." : `Pode cantar a parte: ${name}. Eu transformo em notas.`;
+      const question = drums ? "Aperte “Cantar” e mostre a batida com a boca." : `Aperte “Cantar” e mostre a parte: ${name}.`;
       return [{ tool: "ask_user", args: { question, needs_capture: true } }];
     }
     let label = /\bbase\b/.test(this.#text) && !drums ? `${name} base` : name;
@@ -383,7 +457,7 @@ class Reader {
 
   /** Quem canta mostra a frase uma vez só. Ela se repete até preencher o loop, a não ser que o pedido diga o contrário. */
   #fill(drums: boolean): { repeat_bars?: number } {
-    const bars = phraseBars((drums ? this.#input.capture?.hits : this.#input.capture?.notes) ?? []);
+    const bars = phraseBars((drums ? this.#input.capture?.hits : this.#input.capture?.notes) ?? [], loopBeats(this.#song));
     return bars < this.#song.loopBars && !/\bso (no|na|uma vez|aqui)\b/.test(this.#text) ? { repeat_bars: bars } : {};
   }
 
@@ -391,19 +465,21 @@ class Reader {
     const { capture } = this.#input;
     const captured = part.instrument === "drum_kit" ? capture?.hits.length : capture?.notes.length;
     if (captured) return { tool: "replace_part_events", args: { part_id: part.id, events_from: "captured", ...this.#fill(part.instrument === "drum_kit") } };
-    if (SHOWN.test(this.#text)) return { tool: "ask_user", args: { question: `Pode mostrar como fica: ${part.name}.`, needs_capture: true } };
+    if (SHOWN.test(this.#text)) return { tool: "ask_user", args: { question: `Aperte “Cantar” e mostre como fica: ${part.name}.`, needs_capture: true } };
     // A harmonia vem das outras partes, não da que vai sair.
     const others = { ...this.#song, parts: this.#song.parts.filter((p) => p.id !== part.id) };
     const { notes, hits } = arrange(part.instrument, others, this.#text);
     return { tool: "replace_part_events", args: { part_id: part.id, events_from: "written", notes, hits } };
   }
 
+  #everyone(): Target[] { return this.#parts.filter((p) => !this.#spared.has(p)); }
+
   /** Aplica a ação à parte citada no trecho, ou a todas. */
   #on(c: string, action: Action, allIfNone = false): Reading {
     if (this.#parts.length === 0) return "A música ainda está vazia. Peça um instrumento, como “coloca um teclado”.";
     const mentions = instrumentsIn(c);
     this.#again = action;
-    if (mentions.length === 0 && ALL.test(c)) return this.#parts.flatMap(action);
+    if (mentions.length === 0 && ALL.test(c)) return this.#everyone().flatMap(action);
     const target = this.#resolve(c);
     if (typeof target === "string") return target;
     if (target) {
@@ -423,10 +499,9 @@ class Reader {
     if (named) return named;
     const mention = instrumentsIn(c)[0];
     if (mention) {
-      const family = FAMILIES.find((f) => f.includes(mention.instrument)) ?? [mention.instrument];
       return newestFirst.find((p) => p.instrument === mention.instrument)
-        ?? newestFirst.find((p) => family.includes(p.instrument))
-        ?? `Não achei ${mention.name} na música.`;
+        ?? newestFirst.find((p) => familyOf(mention.instrument).includes(p.instrument))
+        ?? notFound(mention.name);
     }
     return this.#last ?? this.#parts.find((p) => p.id === this.#input.context.selectedPartId) ?? (this.#parts.length === 1 ? this.#parts[0] : undefined);
   }

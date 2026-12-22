@@ -15,6 +15,8 @@ export interface BrainInput {
   capture?: Capture | undefined;
   /** Segunda tentativa: o que foi pedido antes e o erro de cada chamada recusada. */
   retry?: { calls: ToolCall[]; errors: string[] } | undefined;
+  /** Dispara quando a pessoa desiste de esperar. */
+  signal?: AbortSignal | undefined;
 }
 
 export interface ToolCall { tool: string; args: unknown }

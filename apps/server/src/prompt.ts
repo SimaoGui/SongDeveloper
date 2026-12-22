@@ -1,4 +1,4 @@
-import { hzToMidi, midiToPitch, phraseBars, pitchToMidi, type Capture, type Hit, type Note, type Song } from "@songdev/core";
+import { hzToMidi, loopBeats, midiToPitch, phraseBars, pitchToMidi, type Capture, type Hit, type Note, type Song } from "@songdev/core";
 import type { BrainInput, ToolCall } from "./brain.ts";
 
 /**
@@ -19,7 +19,12 @@ export const PROMPT_EXAMPLES: { situation: string; says: string; calls: ToolCall
   {
     situation: "nothing captured",
     says: "agora eu vou te mostrar como é o baixo",
-    calls: [{ tool: "ask_user", args: { question: "Pode cantar o baixo, estou ouvindo.", needs_capture: true } }],
+    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: true } }],
+  },
+  {
+    situation: "parts: teclado-base, nothing captured",
+    says: "aumenta o teclado e põe um baixo igual ao que eu vou cantar",
+    calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo. Aí eu já aumento o teclado junto.", needs_capture: true } }],
   },
   {
     situation: "A minor, loop_bars 4, nothing captured",
@@ -102,7 +107,7 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 
 # How to act
 1. Prefer acting over asking. Pick sensible musical defaults and do it: undoing is one sentence away.
-2. Do everything the request asks for, and nothing else. One request may need several calls: send them all in the same response, in order.
+2. Do everything the request asks for, and nothing else. One request may need several calls: send them all in the same response, in order. The one exception: if you need to hear the person first, send only ask_user with needs_capture=true. The app keeps the whole request and sends it again with the singing, so any other call would happen twice.
 3. Use part ids exactly as listed. When no part is named, use the selected part, then the part the request is obviously about, then the most recent one.
 4. A new part's id is its name in lowercase, without accents, with hyphens ("Teclado Base" -> "teclado-base"), plus "-2" if that id exists. Use it to change a part you are adding in the same response.
 5. When you call functions, write no text. The app describes the changes. Reply with text only when the person asks something that changes nothing ("em que tom está?"): one short sentence in Brazilian Portuguese.
@@ -113,15 +118,15 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 - If <capture> has events and the request is about them ("assim", "desse jeito", "igual eu cantei", "tan tan tan", "tum tá"), use events_from="captured" and omit notes and hits. The app inserts the measured events. Never retype, correct or complete captured notes, not even when you can hear them in the audio.
 - "assim" means exactly as captured: keep pattern "as_is", even with "dedilhando assim", because the person already sang the picking. Use an arpeggio pattern on captured notes only when they ask you to turn them into one ("faz um arpejo com essas notas").
 - If capture phrase_bars is smaller than loop_bars, send repeat_bars=phrase_bars so the phrase fills the loop: people sing the pattern once. Omit it when they say it plays only there ("só no final", "só uma vez", "uma virada"). "repete isso" about an existing part = edit_notes repeat.
-- Captured notes only fit melodic instruments and captured hits only fit drum_kit. If the needed kind is missing, call ask_user with needs_capture=true.
+- Captured notes only fit melodic instruments and captured hits only fit drum_kit. If the needed kind is missing, call only ask_user with needs_capture=true.
 - To redo an existing part with the new singing, use replace_part_events. To add another part, use add_part.
 - If the capture has events but the request is about something else ("abaixa o baixo"), ignore the capture.
 - If there is singing and no words, add it as a new part: electric_piano for notes, drum_kit for hits. If a part is selected and the few words suggest another try ("de novo", "agora sim"), replace that part instead.
-- If the person says they will show something and nothing was captured, call ask_user with needs_capture=true and invite them to sing or beatbox.
+- If the person says they will show something and nothing was captured, call only ask_user with needs_capture=true. The app does not open the microphone by itself: the question must tell the person to press the "Cantar" button.
 
 # Musical slang in Brazilian Portuguese
 Instruments
-- teclado, tecladinho, Rhodes = electric_piano; piano = piano; órgão, sanfona = organ; violão, guitarra, cavaquinho, harpa = pluck; pad, cama, colchão, atmosfera = synth_pad; cordas, violino = strings; sintetizador, lead, flauta, melodia = synth_lead; baixo, contrabaixo = bass_electric; baixo sintetizado, sub, 808 = bass_synth; bateria, batida, beat, percussão = drum_kit.
+- teclado, tecladinho, Rhodes = electric_piano; piano = piano; órgão, sanfona = organ; violão, guitarra, cavaquinho, harpa = pluck; pad, cama, colchão, atmosfera = synth_pad; cordas, violino = strings; sintetizador, lead, flauta, melodia = synth_lead; baixo, contrabaixo = bass_electric; baixo sintetizado, sub, 808, or "som de sintetizador" on a bass part = bass_synth; bateria, batida, beat, percussão = drum_kit.
 - "baixo" is the bass in "o baixo", "um baixo"; it means quieter in "mais baixo", "deixa baixo". "o baixo mais baixo" = lower the volume of the bass.
 Playing
 - dedilhado, dedilhando, arpejo = arpeggio (subindo = arpeggio_up, descendo = arpeggio_down); "um dedilhado" with no instrument named = pluck. base = the harmonic backing (chords or arpeggio), not the lead. levada, batida, groove = the rhythm pattern. virada = a drum fill at the end of the loop. acorde cheio, bloco = block_chords. bumbo = kick, caixa = snare, chimbal, prato = hi-hat, palma = clap.
@@ -134,6 +139,8 @@ Changing sound
 - aumenta, sobe, abaixa, baixa on a part = relative volume with volume_change_db: "um pouco", "um tiquinho" = 3 dB, no amount = 5 dB, "bem", "muito" = 8 to 10 dB. Use volume_db only for an exact value.
 Pitch, key and tempo
 - meio tom = 1 semitone, um tom = 2, uma oitava = 12. "sobe um tom" on a part = edit_notes transpose. On the whole song = transpose every melodic part and change the key with set_song. "muda o tom para ré menor" = set_song key only.
+- key_set true means the person already chose the key, by asking or by singing: stay in it, and change it only when asked. While it is false, key is just the starting default, and the app takes the real one from the first melody the person sings: do not send it yourself, and let anything you write next to that singing follow its pitches_by_bar.
+- repeat_bars on a part means its phrase repeats every that many bars. shift_note and delete_note then change the note in every repetition: send only_here=true when the person wants just that one ("só ali", "só dessa vez").
 - Dó=C, Ré=D, Mi=E, Fá=F, Sol=G, Lá=A, Si=B; sustenido=#, bemol=b. Keys are written with sharps: Si bemol = A#, Mi bemol = D#.
 - acelera, mais rápido = bpm up; mais devagar, mais lento = bpm down: "um pouco" = 5%, no amount = 10%, "muito" = 20%. Round to a whole number, within 50 to 220.
 - "para" or "pausa" alone = transport pause; toca, solta = play; do começo = restart.
@@ -185,12 +192,13 @@ function describeSong(song: Song): unknown {
   return {
     bpm: song.bpm,
     key: song.key,
+    key_set: song.keySet ?? false,
     loop_bars: song.loopBars,
-    loop_beats: song.loopBars * 4,
+    loop_beats: loopBeats(song),
     ...(harmony.length > 0 && { pitches_by_bar: pitchesByBar(harmony, song.loopBars) }),
     parts: song.parts.map((p) => ({
       id: p.id, name: p.name, instrument: p.instrument, source: p.source, volume_db: trim(p.volumeDb),
-      muted: p.muted, solo: p.solo, darkness: trim(p.darkness), reverb: trim(p.reverb), echo: trim(p.echo),
+      repeat_bars: p.repeatBars, muted: p.muted, solo: p.solo, darkness: trim(p.darkness), reverb: trim(p.reverb), echo: trim(p.echo),
       ...(p.hits.length > 0 ? { hits: listHits(p.hits) } : { notes: listNotes(p.notes) }),
     })),
   };
@@ -206,13 +214,13 @@ function describeCapture(capture: Capture | undefined, song: Song): unknown {
     const pitched = notes.map((n) => ({ midi: n.sungHz ? hzToMidi(n.sungHz) : pitchToMidi(n.pitch)!, note: n })).sort((a, b) => a.midi - b.midi);
     const label = ({ note }: (typeof pitched)[number]) => (note.sungHz ? `${note.pitch} (${note.sungHz.toFixed(1)} Hz)` : note.pitch);
     out.notes = {
-      count: notes.length, phrase_bars: phraseBars(notes), lowest: label(pitched[0]!), highest: label(pitched.at(-1)!),
+      count: notes.length, phrase_bars: phraseBars(notes, loopBeats(song)), lowest: label(pitched[0]!), highest: label(pitched.at(-1)!),
       starts_at_beats: notes.slice(0, MAX_LISTED).map((n) => trim(n.startBeat)).join(" "),
       average_length_beats: trim(notes.reduce((sum, n) => sum + n.beats, 0) / notes.length),
       pitches_by_bar: pitchesByBar(notes, song.loopBars),
     };
   }
-  if (hits.length > 0) out.hits = { count: hits.length, phrase_bars: phraseBars(hits), ...listHits(hits) };
+  if (hits.length > 0) out.hits = { count: hits.length, phrase_bars: phraseBars(hits, loopBeats(song)), ...listHits(hits) };
   return out;
 }
 

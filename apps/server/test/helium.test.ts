@@ -1,7 +1,7 @@
 import { ApiError, type GenerateContentParameters, type GenerateContentResponse } from "@google/genai";
 import { emptySong, toolDeclarations } from "@songdev/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrain, HeliumBrain, runTurn, SYSTEM_PROMPT, type HeliumOptions } from "../src/index.ts";
+import { CancelledError, createBrain, HeliumBrain, runTurn, SYSTEM_PROMPT, type HeliumOptions } from "../src/index.ts";
 import { bass, call, context, openStore, sung } from "./helpers.ts";
 
 const KEY = "AIzaSyTESTE-chave_que-nao_existe_0123456";
@@ -41,7 +41,7 @@ describe("pedido ao Helium", () => {
       toolConfig: { functionCallingConfig: { mode: "VALIDATED" } },
       tools: [{ functionDeclarations: toolDeclarations() }],
     });
-    expect(Object.keys(config!).sort()).toEqual(["abortSignal", "maxOutputTokens", "systemInstruction", "thinkingConfig", "toolConfig", "tools"]);
+    expect(Object.keys(config!).sort()).toEqual(["abortSignal", "automaticContinuation", "maxOutputTokens", "systemInstruction", "thinkingConfig", "toolConfig", "tools"]);
     const parts = (contents as { role: string; parts: { text?: string }[] }[])[0]!.parts;
     expect(parts).toHaveLength(1);
     expect(parts[0]!.text).toContain('"um baixo"');
@@ -103,6 +103,20 @@ describe("resposta do Helium", () => {
     else expect(decision.text).toBeUndefined();
   });
 
+  it.each([
+    ["MAX_TOKENS", /enrolei/], ["CONTINUATION", /enrolei/], ["MALFORMED_FUNCTION_CALL", /enrolei/], ["TOO_MANY_TOOL_CALLS", /enrolei/], ["OTHER", /enrolei/],
+    ["SAFETY", /Não posso atender/], ["PROHIBITED_CONTENT", /Não posso atender/],
+  ])("não aplica a metade que chegou quando a resposta para em %s", async (finishReason, text) => {
+    const store = await openStore();
+    const parts = [{ text: "Pronto, coloquei o ba" }, { functionCall: { name: "set_song", args: { bpm: 90 } } }];
+    const { brain, requests } = setup([{ candidates: [{ content: { parts }, finishReason }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 20 } }]);
+    const before = store.song;
+    const r = await runTurn({ brain, store }, { text: "90 bpm, um baixo e uma bateria", context });
+    expect(store.song).toBe(before);
+    expect(r).toMatchObject({ actions: [], say: expect.stringMatching(text), usage: { inputTokens: 10, outputTokens: 20 } });
+    expect(requests).toHaveLength(1);
+  });
+
   it("função sem nome ou com argumentos errados não muda a música", async () => {
     const store = await openStore();
     const { brain, requests } = setup([
@@ -133,7 +147,8 @@ describe("falhas do Gemini", () => {
     [[api(400, "API key not valid. Please pass a valid API key.")], 502, /chave do Gemini não foi aceita/, 1],
     [[api(403)], 502, /chave do Gemini não foi aceita/, 1],
     [[api(404)], 502, /gemini-helium não está disponível/, 1],
-    [[api(400, "Invalid value")], 502, /recusou este pedido/, 1],
+    [[api(400, "Invalid value")], 502, /configuração do app.*janela do servidor/, 1],
+    [[api(400, "User location is not supported for the API use.")], 502, /configuração do app.*janela do servidor/, 1],
   ])("explica a falha em português (%#)", async (failures, status, message, attempts) => {
     const { brain, requests } = setup(failures);
     await expect(brain.decide(input)).rejects.toMatchObject({ name: "BrainError", status, message: expect.stringMatching(message) });
@@ -149,6 +164,18 @@ describe("falhas do Gemini", () => {
     expect(later.requests).toHaveLength(2);
     const waiting = setup([api(503)], { timeoutMs: 30, retryDelayMs: 5_000 });
     await expect(waiting.brain.decide(input)).rejects.toMatchObject({ status: 504 });
+    expect(waiting.requests).toHaveLength(1);
+  });
+
+  it("para na hora quando a página desiste, sem confundir com demora", async () => {
+    const page = new AbortController();
+    const { brain, requests } = setup([api(503), hangs]);
+    const decision = brain.decide({ ...input, signal: page.signal });
+    setTimeout(() => page.abort(), 20);
+    await expect(decision).rejects.toThrow(CancelledError);
+    expect(requests).toHaveLength(2);
+    const waiting = setup([api(503)], { retryDelayMs: 5_000 });
+    await expect(waiting.brain.decide({ ...input, signal: AbortSignal.timeout(20) })).rejects.toThrow(CancelledError);
     expect(waiting.requests).toHaveLength(1);
   });
 
@@ -172,8 +199,19 @@ describe("SDK de verdade, com a rede trocada", () => {
     expect(body.generationConfig).toEqual({ maxOutputTokens: 16384, thinkingConfig: { thinkingLevel: "MINIMAL" } });
     expect(body.tools[0].functionDeclarations).toEqual(toolDeclarations());
     expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: "VALIDATED" } });
+    expect(Object.keys(body).sort()).toEqual(["contents", "generationConfig", "systemInstruction", "toolConfig", "tools"]);
     expect(body.contents[0].parts[1]).toEqual({ inlineData: { mimeType: "audio/ogg", data: "T2dnUw==" } });
     expect(String(init!.body)).not.toContain(KEY);
+  });
+
+  it("faz um pedido só quando a resposta vem em pedaços, e dois quando o servidor falha", async () => {
+    const piece = { candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "set_song", args: { bpm: 90 } } }] }, finishReason: "CONTINUATION", continuationToken: "dG9r" }], continuationToken: "dG9r" };
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(answer([{ text: "ok" }]))).mockImplementationOnce(async () => Response.json(piece));
+    expect(await new HeliumBrain({ apiKey: KEY }).decide(input)).toMatchObject({ calls: [], text: expect.stringContaining("enrolei") });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    fetched.mockClear().mockImplementation(async () => Response.json({ error: { code: 503, message: "x", status: "UNAVAILABLE" } }, { status: 503 }));
+    await expect(new HeliumBrain({ apiKey: KEY, retryDelayMs: 1 }).decide(input)).rejects.toMatchObject({ status: 502 });
+    expect(fetched).toHaveBeenCalledTimes(2);
   });
 
   it("entende o erro de chave inválida como o SDK o entrega", async () => {
