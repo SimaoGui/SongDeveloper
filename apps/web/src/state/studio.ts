@@ -1,4 +1,4 @@
-import { emptySong, type ActionResult, type BrainKind, type Capture, type Health, type SongView, type ToolName, type TurnRequest, type TurnResponse } from "@songdev/core";
+import { emptySong, type ActionResult, type BrainKind, type Capture, type Health, type Song, type SongView, type ToolName, type TurnRequest, type TurnResponse } from "@songdev/core";
 import { create } from "zustand";
 import { api, errorText } from "../api/client.ts";
 import { currentRoute } from "../app/route.ts";
@@ -84,10 +84,11 @@ export const needsKey = (): boolean => get().health?.brain === "offline";
 
 let commands: Promise<unknown> = Promise.resolve();
 /** Botões e controles. Um de cada vez, na ordem em que foram usados. */
-export function command(tool: ToolName, args: Record<string, unknown>): Promise<boolean> {
+export const command = (tool: ToolName, args: Record<string, unknown>): Promise<boolean> => inOrder(() => api.command(tool, args));
+function inOrder(change: () => Promise<SongView>): Promise<boolean> {
   const run = commands.then(async () => {
     try {
-      receive(await api.command(tool, args));
+      receive(await change());
       set({ notice: null });
       return true;
     } catch (error) {
@@ -98,6 +99,14 @@ export function command(tool: ToolName, args: Record<string, unknown>): Promise<
   });
   commands = run;
   return run;
+}
+/** Troca a música da tela por outra, parada no começo. */
+export async function openSong(song: Song, asked: string): Promise<void> {
+  if (!(await inOrder(() => api.open(song)))) return;
+  if (get().playing) pause();
+  await restart();
+  const { length } = song.parts;
+  note({ asked, sang: false, say: `Abri a música, com ${length === 1 ? "uma parte" : `${length} partes`}. Para voltar à que estava aqui, use Desfazer.`, actions: [], question: null, failed: false, latencyMs: null, brain: null });
 }
 /** Espera os comandos já enviados. */
 export const commandsDone = (): Promise<unknown> => commands;

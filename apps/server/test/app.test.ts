@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import type { ApiError, TurnResponse } from "@songdev/core";
+import type { ApiError, Song, TurnResponse } from "@songdev/core";
 import { describe, expect, it } from "vitest";
 import { BrainError, createApp, createLog, OfflineBrain, SongStore, type Brain, type BrainInput } from "../src/index.ts";
 import { bass, breakDisk, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
@@ -54,6 +54,21 @@ describe("rotas", () => {
     expect((await post("/api/command", call("toString", {}))).status).toBe(400);
     const missing = await post("/api/command", call("remove_part", { part_id: "x" }));
     expect([missing.status, await error(missing)]).toEqual([422, 'Não achei a parte "x".']);
+    expect(store.song).toBe(before);
+  });
+
+  it("POST /api/open troca a música, deixa desfazer e recusa o que não é música", async () => {
+    const { post, store } = await setup();
+    await post("/api/command", call("add_part", bass().args as Record<string, unknown>));
+    const saved = store.song;
+    await post("/api/command", call("set_song", { bpm: 140 }));
+    const opened = await post("/api/open", { song: saved });
+    expect(await opened.json()).toMatchObject({ song: JSON.parse(JSON.stringify(saved)) as Song, canUndo: true });
+    expect(await (await post("/api/command", call("history", { action: "undo" }))).json()).toMatchObject({ song: { bpm: 140 } });
+    const before = store.song;
+    expect((await post("/api/open", { song: { ...saved, bpm: 9000 } })).status).toBe(400);
+    expect((await post("/api/open", { song: { ...saved, parts: [saved.parts[0], saved.parts[0]] } })).status).toBe(400);
+    expect((await post("/api/open", {})).status).toBe(400);
     expect(store.song).toBe(before);
   });
 

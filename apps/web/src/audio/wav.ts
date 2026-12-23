@@ -21,6 +21,42 @@ export function encodePcm16(channels: readonly Float32Array[], sampleRate: numbe
   return bytes;
 }
 
+/** O trecho do arquivo em que a música viaja, em JSON. Quem só toca o WAV pula os trechos que não conhece. */
+const SONG_CHUNK = "SDev";
+
+/** Guarda a música no fim do WAV, para o app abrir o arquivo com as partes editáveis. */
+export function attachSong(wav: Uint8Array, song: unknown): Uint8Array<ArrayBuffer> {
+  const json = new TextEncoder().encode(JSON.stringify(song));
+  // Todo trecho começa em posição par.
+  const at = wav.length + (wav.length % 2);
+  const bytes = new Uint8Array(at + 8 + json.length + (json.length % 2));
+  bytes.set(wav);
+  bytes.set(new TextEncoder().encode(SONG_CHUNK), at);
+  bytes.set(json, at + 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(at + 4, json.length, true);
+  view.setUint32(4, bytes.length - 8, true);
+  return bytes;
+}
+
+/** A música guardada no arquivo, ainda sem conferir. `null`: não é um WAV. `undefined`: é, mas só tem som. */
+export async function songInside(file: Blob): Promise<unknown> {
+  // Lê só os cabeçalhos: o som pode ter centenas de megabytes.
+  const read = async (from: number, size: number) => new Uint8Array(await file.slice(from, from + size).arrayBuffer());
+  const text = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+  const head = await read(0, 12);
+  if (text(head.subarray(0, 4)) !== "RIFF" || text(head.subarray(8, 12)) !== "WAVE") return null;
+  for (let at = 12; at + 8 <= file.size;) {
+    const chunk = await read(at, 8);
+    const size = new DataView(chunk.buffer).getUint32(4, true);
+    if (text(chunk.subarray(0, 4)) === SONG_CHUNK) {
+      try { return JSON.parse(new TextDecoder().decode(await read(at + 8, size))) as unknown; } catch { return undefined; }
+    }
+    at += 8 + size + (size % 2);
+  }
+  return undefined;
+}
+
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

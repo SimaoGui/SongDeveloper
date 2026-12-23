@@ -1,15 +1,15 @@
 import { hasKey, keyLabel } from "@songdev/core";
 import { renderLoop } from "../audio/render.ts";
-import { encodePcm16 } from "../audio/wav.ts";
+import { attachSong, encodePcm16 } from "../audio/wav.ts";
 import { audioContext } from "../state/audio.ts";
 import { showNotice, useStudio } from "../state/studio.ts";
 
-/** Uma volta do loop em WAV estéreo, com as caudas da volta anterior no começo. */
+/** Uma volta do loop em WAV estéreo, com as caudas da volta anterior no começo. A música vai junto, para o app abrir o arquivo de novo. */
 export async function downloadLoop(): Promise<void> {
   const { song } = useStudio.getState();
   try {
     const buffer = await renderLoop(song, audioContext().sampleRate);
-    const bytes = encodePcm16([buffer.getChannelData(0), buffer.getChannelData(1)], buffer.sampleRate);
+    const bytes = attachSong(encodePcm16([buffer.getChannelData(0), buffer.getChannelData(1)], buffer.sampleRate), song);
     const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
     const link = document.createElement("a");
     link.href = url;

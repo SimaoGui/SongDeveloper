@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { CommandRequestSchema, SampleUploadSchema, TurnRequestSchema, type ApiError, type Health } from "@songdev/core";
+import { commit, CommandRequestSchema, OpenRequestSchema, SampleUploadSchema, TurnRequestSchema, type ApiError, type Health } from "@songdev/core";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -89,6 +89,11 @@ export function createApp({ brain, store, samplesDir, webDist, log = createLog()
   app.get("/api/song", (c) => c.json(store.view()));
   app.post("/api/turn", limit(AUDIO_BODY), async (c) => c.json(await runTurn(deps, await readBody(c, TurnRequestSchema), c.req.raw.signal)));
   app.post("/api/command", limit(MB), async (c) => c.json(await runCommand(deps, await readBody(c, CommandRequestSchema))));
+  app.post("/api/open", limit(AUDIO_BODY), async (c) => {
+    const { song } = await readBody(c, OpenRequestSchema);
+    const { view } = await store.update((history) => ({ history: commit(history, song), result: null }));
+    return c.json(view);
+  });
   app.get("/api/samples", async (c) => c.json(await listSamples(samplesDir)));
   app.post("/api/samples", limit(AUDIO_BODY), async (c) => {
     const { id, wavBase64 } = await readBody(c, SampleUploadSchema);

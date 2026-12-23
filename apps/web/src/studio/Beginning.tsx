@@ -2,6 +2,7 @@ import { ask } from "../state/request.ts";
 import { useStudio } from "../state/studio.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
+import { pickWav } from "./open.ts";
 import { POSTER_BEATS, POSTER_NOTES, POSTER_VOICE, posterAt } from "./poster.ts";
 import { VoiceTrace } from "./Staff.tsx";
 import { across, voicePath } from "./staff.ts";
@@ -11,7 +12,8 @@ const VOICE = voicePath(POSTER_VOICE, POSTER_BEATS, posterAt);
 
 /** Primeira vez, ou música sem nenhuma parte. */
 export function Beginning() {
-  const busy = useStudio((s) => s.thinking || s.status !== "ready");
+  const status = useStudio((s) => s.status);
+  const busy = useStudio((s) => s.thinking) || status !== "ready";
   return (
     <section className="comeco">
       <div className="comeco-texto">
@@ -21,7 +23,10 @@ export function Beginning() {
         </div>
         <div className="pedir">
           <h3>Prefere pedir pronto?</h3>
-          <ul>{EXAMPLES.map((text) => <li key={text}><Button off={busy} onClick={() => void ask({ text })}>“{text}”<Icon name="go" /></Button></li>)}</ul>
+          <ul>
+            {EXAMPLES.map((text) => <li key={text}><Button off={busy} onClick={() => void ask({ text })}>“{text}”<Icon name="go" /></Button></li>)}
+            <li><Button off={status !== "ready"} onClick={pickWav}>Abrir um WAV baixado daqui<Icon name="open" /></Button></li>
+          </ul>
         </div>
       </div>
       <div className="cartaz" aria-hidden="true"><div className="miolo">

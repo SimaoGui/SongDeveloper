@@ -9,6 +9,7 @@ const PATHS = {
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  open: "M4 19V6h6l2 2.500h8V19z",
   settings: "M4 8h9M19 8h1M4 16h1M11 16h9M16 5.500v5M8 13.500v5",
   down: "M6 9l6 6 6-6",
   next: "M9 6l6 6-6 6",

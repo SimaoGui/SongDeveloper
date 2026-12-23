@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import {
-  applyCommand, commit, emptySong, isSongCommand, parseCommand, redo, startHistory, TurnRequestSchema, undo,
+  applyCommand, commit, emptySong, isSongCommand, OpenRequestSchema, parseCommand, redo, startHistory, TurnRequestSchema, undo,
   type ActionResult, type BrainKind, type Capture, type SongView, type TurnResponse,
 } from "@songdev/core";
 
@@ -106,6 +106,13 @@ async function route(request: IncomingMessage): Promise<{ status?: number; json:
     return { json: {} };
   }
   if (failNext) { failNext = false; return { status: 502, json: { error: "O Helium não respondeu. A música continua como estava." } }; }
+  if (url === "POST /api/open") {
+    const open = OpenRequestSchema.safeParse(data);
+    if (!open.success) return { status: 400, json: { error: open.error.message } };
+    history = commit(history, open.data.song);
+    revision++;
+    return { json: view() };
+  }
   let result: ReturnType<typeof run>;
   if (url === "POST /api/command") result = run([{ tool: String(data.tool), args: data.args }], data.capture as Capture | undefined);
   else if (url === "POST /api/turn") {

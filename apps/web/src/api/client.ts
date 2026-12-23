@@ -1,4 +1,4 @@
-import type { ApiError, Capture, Health, SampleList, SongView, TurnRequest, TurnResponse } from "@songdev/core";
+import type { ApiError, Capture, Health, SampleList, Song, SongView, TurnRequest, TurnResponse } from "@songdev/core";
 
 /** Erro já escrito para a pessoa ler. */
 export class RequestError extends Error { override readonly name = "RequestError"; }
@@ -26,6 +26,7 @@ export const api = {
   health: () => call<Health>("health"),
   song: () => call<SongView>("song"),
   command: (tool: string, args: unknown, capture?: Capture) => call<TurnResponse>("command", { tool, args, capture }),
+  open: (song: Song) => call<SongView>("open", { song }),
   turn: (request: TurnRequest) => call<TurnResponse>("turn", request, 90_000),
   samples: () => call<SampleList>("samples"),
   saveSample: (id: string, wavBase64: string) => call<SampleList>("samples", { id, wavBase64 }, 30_000),

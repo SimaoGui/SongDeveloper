@@ -33,6 +33,10 @@ Cada instrumento tem de quatro a oito timbres, como piano de bar, violão de aç
 
 Elas são do [FluidR3 GM](https://github.com/gleitz/midi-js-soundfonts), de Frank Wen, em MP3 por Benjamin Gleitzman, sob a licença [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/us/), com adaptações. Os detalhes estão em [CREDITOS.txt](apps/web/public/timbres/CREDITOS.txt). Quem distribuir o programa precisa manter esse crédito.
 
+## Baixar e abrir
+
+**Baixar WAV** gera uma volta do loop. O arquivo toca em qualquer lugar e leva junto as partes da música: para continuar editando, use **Abrir WAV** ou solte o arquivo na tela. Quem receber o arquivo também consegue abrir. Se outro programa regravar o WAV, sobra só o som.
+
 ## Provas da Fase 0
 
 1. Com o programa aberto, entre em http://127.0.0.1:5173/#/gravacoes e grave as melodias, as batidas e os pedidos.

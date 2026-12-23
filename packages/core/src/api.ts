@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CaptureKind } from "./commands.ts";
-import { HitSchema, KeySchema, MAX_EVENTS_PER_PART, NoteSchema, VoiceSchema, type Song } from "./song.ts";
+import { HitSchema, KeySchema, MAX_EVENTS_PER_PART, NoteSchema, SongSchema, VoiceSchema, type Song } from "./song.ts";
 
 /** Contrato HTTP entre navegador e servidor. Todas as rotas ficam em /api. */
 
@@ -24,6 +24,9 @@ export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 /** POST /api/command: um comando vindo de um botão da tela, com o canto se ele o usar. Não passa pelo Helium. Responde TurnResponse. */
 export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown(), capture: CaptureSchema.optional() });
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
+
+/** POST /api/open: a música guardada em um WAV baixado do app entra no lugar da atual, e dá para desfazer. Responde SongView. */
+export const OpenRequestSchema = z.object({ song: SongSchema.refine(({ parts }) => new Set(parts.map((p) => p.id)).size === parts.length, "há partes repetidas") });
 
 export interface ActionResult { tool: string; args: unknown; ok: boolean; message: string }
 export interface SongView {

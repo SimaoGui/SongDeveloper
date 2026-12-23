@@ -13,6 +13,7 @@ import { CountIn } from "./CountIn.tsx";
 import { Lanes } from "./Lanes.tsx";
 import { Live } from "./Live.tsx";
 import { NothingHeard } from "./NothingHeard.tsx";
+import { useWavDrop } from "./open.ts";
 import { Panel } from "./Panel.tsx";
 import { Review } from "./Review.tsx";
 import { TopBar } from "./TopBar.tsx";
@@ -27,6 +28,8 @@ export function Studio() {
   const app = useRef<HTMLDivElement>(null);
   const beats = loopBeats(song);
   useTalkKey();
+  const busy = view !== "comeco" && view !== "faixas";
+  const dropping = useWavDrop(busy || loading);
 
   // Uma só posição para a tela inteira. É o CSS que move a agulha: o React não renderiza a cada quadro.
   useFrame(() => {
@@ -40,8 +43,8 @@ export function Studio() {
   useEffect(() => { document.getElementById("conteudo")?.scrollTo(0, 0); }, [view]);
 
   return (
-    <div className="app" ref={app} data-ouvindo={isListening(view) ? "sim" : undefined}>
-      <TopBar busy={view !== "comeco" && view !== "faixas"} />
+    <div className="app" ref={app} data-ouvindo={isListening(view) ? "sim" : undefined} data-soltar={dropping ? "sim" : undefined}>
+      <TopBar busy={busy} />
       <main className="mesa" data-painel={panel ? "sim" : undefined}>
         <div className="palco" id="conteudo" tabIndex={-1}>
           {view === "comeco" && !loading && <Beginning />}

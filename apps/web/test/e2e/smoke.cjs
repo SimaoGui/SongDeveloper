@@ -1,10 +1,11 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|canto|ruido|voltas|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|abrir|canto|ruido|voltas|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
-const { mkdtempSync, rmSync, statSync } = require("node:fs");
+const { mkdtempSync, readFileSync, rmSync, statSync } = require("node:fs");
+const { isDeepStrictEqual } = require("node:util");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { chromium } = require("playwright");
@@ -101,7 +102,7 @@ async function singThree(page) {
 async function studioTest(page) {
   await page.goto(URL);
   await page.waitForSelector(".comeco");
-  check("abre no estado vazio", (await page.locator(".comeco button").count()) === 3);
+  check("abre no estado vazio", (await page.locator(".comeco button").allTextContents()).map((text) => text.startsWith("“")).join() === "true,true,true,false");
 
   for (const [i, text] of ["Monta uma bateria", "Cria um baixo", "Quero um teclado base"].entries()) {
     await page.fill("#pedido", text);
@@ -217,9 +218,61 @@ async function timbreTest(page) {
   check("escolher o timbre muda a parte", keys.timbre === "harpsichord" && keys.instrument === "electric_piano", `${keys.timbre}`);
   check("e deixa ouvir, com a música parada", loud > -45, `${loud.toFixed(1)} dB`);
 
-  const [wav] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /WAV/ }).click()]);
-  const { size } = statSync(await wav.path());
+}
+
+/** O WAV baixado volta para o app com as partes editáveis. */
+async function openTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.request.post(`${URL}api/turn`, { data: { text: "teclado base", context: { playing: false, positionBeat: 0 } } });
+  await page.request.post(`${URL}api/turn`, { data: { text: "bateria", context: { playing: false, positionBeat: 0 } } });
+  await page.reload();
+  await page.waitForSelector(".faixa");
+  const saved = (await getSong(page)).song;
+  const [wav] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Baixar WAV" }).click()]);
+  const file = await wav.path(), { size } = statSync(file);
   check("o WAV sai com uma volta inteira", size > 1_000_000, `${size} bytes`);
+  const pick = async (button, files) => { const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: button }).click()]); await chooser.setFiles(files); };
+
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  await pick("Abrir um WAV baixado daqui", file);
+  await page.waitForSelector(".faixa");
+  check("com a tela vazia, abre direto e igual", isDeepStrictEqual((await getSong(page)).song, saved));
+
+  await page.request.post(`${URL}api/command`, { data: { tool: "set_song", args: { bpm: 87 } } });
+  await page.reload();
+  await page.waitForSelector(".faixa");
+  await pick("Abrir WAV", file);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Voltar" }).click();
+  check("com música na tela, pergunta antes", (await getSong(page)).song.bpm === 87);
+  await pick("Abrir WAV", file);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Abrir" }).click();
+  await page.waitForSelector(".ultima:has-text('Abri a música, com 2 partes')");
+  check("e troca", (await getSong(page)).song.bpm === saved.bpm);
+  await page.getByRole("button", { name: "Desfazer", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".transporte input").value === "87");
+  check("Desfazer traz a música anterior", (await getSong(page)).song.bpm === 87);
+
+  const plain = readFileSync(file).subarray(0, 44 + 48_000);
+  plain.writeUInt32LE(plain.length - 8, 4); plain.writeUInt32LE(48_000, 40);
+  await pick("Abrir WAV", { name: "som.wav", mimeType: "audio/wav", buffer: plain });
+  await page.waitForSelector(".aviso:has-text('só tem o som')");
+  await pick("Abrir WAV", { name: "nota.wav", mimeType: "audio/wav", buffer: Buffer.from("isto não é um som") });
+  await page.waitForSelector(".aviso:has-text('não é um WAV')");
+  check("WAV sem a música e arquivo trocado são explicados", (await getSong(page)).song.bpm === 87);
+
+  const drop = (type) => page.evaluate(async ([type, bytes]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], "loop.wav", { type: "audio/wav" }));
+    document.querySelector(".mesa").dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+  }, [type, readFileSync(file).toString("base64")]);
+  await drop("dragover");
+  await page.waitForSelector('.app[data-soltar="sim"]');
+  await drop("drop");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Abrir" }).click();
+  await page.waitForFunction((bpm) => document.querySelector(".transporte input").value === String(bpm), saved.bpm);
+  check("soltar o arquivo na tela também abre", (await page.locator('.app[data-soltar="sim"]').count()) === 0);
 }
 
 async function singingTest(page) {
@@ -374,7 +427,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, abrir: openTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);
