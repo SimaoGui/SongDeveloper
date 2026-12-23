@@ -10,6 +10,7 @@ import { ask, cancelRequest } from "../src/state/request.ts";
 import { useSettings } from "../src/state/settings.ts";
 import { dismissNotice, receive, useStudio } from "../src/state/studio.ts";
 import { viewOf } from "../src/state/view.ts";
+import { discardTake, waitingRequest } from "../src/state/take.ts";
 import { useVoice, type SungTake } from "../src/state/voice-state.ts";
 import { fileName, PROJECT } from "../src/studio/download.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
@@ -210,6 +211,18 @@ describe("pedido e canto", () => {
     expect(useSettings.getState().singMode).toBe("batida");
     cancelRequest();
     expect([useSettings.getState().singMode, useVoice.getState().request]).toEqual(["melodia", null]);
+  });
+  it("descartar o canto joga fora a fala que veio com ele, mas não o pedido que já esperava", async () => {
+    const waiting = { text: "quero um teclado assim" };
+    useVoice.setState({ take: { ...take(0), waiting }, request: { ...waiting, audio: { mimeType: "audio/wav", base64: "AAAA" } } });
+    discardTake();
+    expect(useVoice.getState()).toMatchObject({ take: null, request: waiting });
+    // Com um canto na tela, o pedido que o app mandou esperar outro canto sobrevive ao próximo.
+    useVoice.setState({ take: { ...take(0), waiting: null }, request: null });
+    reply({ song: emptySong(), revision: 1000, canUndo: false, canRedo: false, actions: [], say: "Mostre a batida.", needsCapture: "beat", brain: "offline", latencyMs: 1 });
+    await ask({ text: "quero uma bateria assim" });
+    expect(waitingRequest()).toEqual({ text: "quero uma bateria assim" });
+    cancelRequest();
   });
   it("o aviso de servidor desligado não sai enquanto ele não volta", () => {
     useStudio.setState({ status: "unreachable", notice: "desligado" });

@@ -8,6 +8,7 @@
 | `apps/web` | `@songdev/web` | Tela, microfone, loop e instrumentos. |
 | `tools/timbres` | `@songdev/timbres` | Monta os arquivos de `apps/web/public/timbres`. Só roda à mão. |
 | `tools/melody-model` | (Python) | Treina a rede de melodia e escreve `packages/listen/src/melody/weights.ts`. Só roda à mão. |
+| `tools/talk-model` | (Python) | Treina a rede que separa fala e canto e escreve `packages/listen/src/talk-weights.ts`. Só roda à mão. |
 | `tools/phase0` | `@songdev/phase0` | Roteiro de gravações e avaliação da Fase 0. |
 
 ## Regras
@@ -34,10 +35,11 @@
 ## Do canto às notas
 
 1. `ear.ts` ouve a gravação, com `noise.ts`, `pitch.ts` e `notes.ts`, e devolve o que saiu da boca: `DetectedNote`, com altura em semitons quebrados, começo, duração e volume. Nada é arredondado aqui.
-2. `melody/laps.ts` procura a frase repetida a cada volta do loop e junta as voltas em uma só.
-3. `melody/understand.ts` procura a melodia que a pessoa quis cantar. Altura e ritmo são decididos juntos, por busca em feixe: cada explicação paga pelo quanto o canto se afasta dela e pelo quanto ela é incomum como melodia. Devolve até três leituras diferentes.
-4. `apps/web/src/mic/analyse.ts` (`fitToLoop`) encaixa uma leitura no loop, conforme a ajuda escolhida: "Como cantei" só arredonda, "Leve" conserta as que passaram perto, "Inteligente" usa a leitura inteira. Mudar a ajuda, a versão ou o encaixe não ouve a gravação de novo.
-5. As correções à mão (`take.edits`) valem por cima de tudo isso e guardam o Hz cantado.
+2. `talk.ts` acha o que a pessoa falou antes ou depois de cantar. Isso não vira nota: vai como pedido.
+3. `melody/laps.ts` procura a frase repetida a cada volta do loop e junta as voltas em uma só.
+4. `melody/understand.ts` procura a melodia que a pessoa quis cantar. Altura e ritmo são decididos juntos, por busca em feixe: cada explicação paga pelo quanto o canto se afasta dela e pelo quanto ela é incomum como melodia. Devolve até três leituras diferentes.
+5. `apps/web/src/mic/analyse.ts` (`fitToLoop`) encaixa uma leitura no loop, conforme a ajuda escolhida: "Como cantei" só arredonda, "Leve" conserta as que passaram perto, "Inteligente" usa a leitura inteira. Mudar a ajuda, a versão ou o encaixe não ouve a gravação de novo.
+6. As correções à mão (`take.edits`) valem por cima de tudo isso e guardam o Hz cantado.
 
 - O tom da música, quando existe, entra na busca. Sem tom, vale a transposição mais perto da voz, e o primeiro canto que tiver três notas diferentes define o tom, somado ao que já foi cantado antes.
 - O tom que a tela mostrou vai com o canto (`capture.key`) e é o que a música guarda. `keySung` marca que ele veio do canto: apagada a última parte com notas, ele deixa de valer. O tom escolhido pela pessoa fica.
@@ -49,6 +51,29 @@
 - `Ear` recebe a gravação em pedaços: `push` limpa o ruído e mede a altura do que já chegou, e `finish` faz só o que precisa da gravação inteira. O resultado é igual ao de ouvir tudo de uma vez, qualquer que seja o tamanho dos pedaços. Há um teste para isso.
 - No navegador, `Following` (`mic/listener.ts`) manda os pedaços para o Worker durante o canto. Se algo falhar no caminho, a gravação inteira é ouvida no fim, como antes.
 - Por minuto de canto, a espera depois do Pronto caiu de 3,9 s para 1,4 s no computador de teste.
+
+### O pedido e o canto na mesma gravação
+
+"Quero uma guitarra dedilhando assim: da da da", tudo no botão Cantar.
+
+- `findTalk` (`packages/listen/src/talk.ts`) lê a curva de altura e as notas que o `Ear` já mediu. Uma rede de 6 neurônios diz, a cada 50 ms, se o som em volta parece canto: no canto a altura para em patamares, na fala ela nunca para. Depois vale o corte que explica melhor a gravação inteira, de preferência em uma pausa. Leva uns 12 ms por minuto.
+- A gravação começa no toque do botão, então dá para falar já na contagem. O que soa nela e não é fala fica de fora, como antes.
+- `Heard.talk` guarda os trechos. `voice.ts` corta a fala da gravação original e manda para o Helium junto com as notas (`request` e `capture`). Se um pedido já esperava o canto, os dois vão juntos, e `take.waiting` guarda o que esperava, para o caso de a pessoa descartar o canto.
+- Só fala, sem canto, vale como o botão Falar. Sem a chave do Gemini, a fala fica de fora e um aviso explica.
+- Quando a margem é pequena (`SURE`), o app mostra o canto e espera a pessoa. O botão "Era tudo canto" desfaz a separação sem gravar de novo.
+- Em uma música vazia, a melodia que vem depois da fala vai para o tempo 1. Com outras partes, ela fica onde foi cantada.
+- Medida em gravações montadas com fala em português e canto de pessoas que não participaram do treino nem do ajuste:
+
+| Gravação | O app acerta |
+|---|---|
+| Fala e depois canto, cantarolando | 92 de 99 |
+| Fala e depois canto lírico | 25 de 32 |
+| Só canto | 202 de 205 |
+| Só fala | 29 de 32 |
+
+- Quando ele acerta, o corte cai a menos de 0,1 s do lugar certo na metade das vezes, e a menos de 0,7 s em nove de cada dez. Das notas cantadas, 0,2% se perdem.
+- O que ele erra: declamar devagar e no mesmo tom passa por canto, e as outras 7 falas daquelas 99 também. Aí as palavras viram notas, como acontecia antes. No modo Batida nada é separado.
+- As gravações de teste juntam pessoas diferentes falando e cantando, sem ruído de sala. Falta medir com alguém fazendo as duas coisas no mesmo microfone.
 
 ### A frase cantada mais de uma vez
 
@@ -86,6 +111,7 @@
 ### De onde vêm os números
 
 - `melody/weights.ts`: rede pequena (30 mil pesos) treinada só com as melodias do [POP909](https://github.com/music-x-lab/POP909-Dataset), do Music X Lab, licença MIT.
+- `talk-weights.ts`: rede treinada com fala do [Multilingual LibriSpeech](https://www.openslr.org/94/) e do [FLEURS](https://huggingface.co/datasets/google/fleurs), as duas em português, e com canto do [VocalSet](https://zenodo.org/records/1193957) e do [FSD50K](https://zenodo.org/records/4060432). Tudo CC BY 4.0, menos os clipes do FSD50K, que têm licença própria: só entraram os CC0 e CC BY. O custo de cada corte foi ajustado também com o HumTrans, que não entrou no treino.
 - `TUNING`, em `understand.ts`, e os pesos de `fragments.ts`: ajustados em gravações de pessoas cantarolando do [HumTrans](https://huggingface.co/datasets/dadinghh2/HumTrans), licença CC BY-NC 4.0. Ele também serviu para escolher em que passo parar o treino da rede. Nenhuma gravação nem anotação dele está neste repositório.
 - Medida em 124 gravações que não participaram de nenhum ajuste, contando só as notas com altura e tempo certos:
 

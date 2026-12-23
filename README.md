@@ -23,6 +23,10 @@ GEMINI_API_KEY=sua-chave
 
 Se o `.env` não existir, copie o `.env.example`. A chave fica só no seu computador; não a coloque em outro arquivo nem no Git.
 
+## Falar e cantar
+
+Em **Cantar**, a melodia que você cantarolar com “da da da” vira notas. Dá para pedir antes, na mesma gravação: “faça a seguinte melodia como principal da música, com uma guitarra dedilhando”, e cantar em seguida. O programa separa a fala do canto: a fala vai como pedido, e o canto vira as notas. Se ele se enganar, **Era tudo canto** desfaz a separação. Para isso é preciso ter a chave do Gemini.
+
 ## Ruído
 
 O microfone passa por um supressor de ruído que roda no próprio navegador, para ventilador, teclado e chuva não virarem nota. Ele é o [RNNoise](https://github.com/xiph/rnnoise), da Xiph.Org, sob licença BSD; o texto completo está em [RNNOISE.txt](apps/web/public/licencas/RNNOISE.txt). Dá para desligar em Ajustes.

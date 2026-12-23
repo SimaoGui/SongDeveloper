@@ -131,6 +131,22 @@ function addBurst(samples: Float32Array, sampleRate: number, startSec: number, d
   }
 }
 
+/** Fala de mentira: sílabas curtas em que a altura nunca para, com pausas entre os grupos. O tom desce até o fim de cada frase. */
+export function speak(spans: readonly [startSec: number, seconds: number][], seed = 3): Recording {
+  const next = random(seed), notes: SungNote[] = [], kinds: Syllable[] = ["la", "ta", "sa", "da", "a"];
+  for (const [startSec, seconds] of spans) for (let at = startSec; at < startSec + seconds; at += 0.12 + next() * 0.15) {
+    const words = 4 + Math.floor(next() * 5);
+    for (let k = 0; k < words && at < startSec + seconds; k++) {
+      const durationSec = 0.07 + next() * 0.1;
+      notes.push({ midi: 50 + 5 * (1 - k / words) + next() * 7 - 3.5, startSec: at, durationSec, syllable: kinds[Math.floor(next() * kinds.length)]!, level: 0.6 + next() * 0.4 });
+      at += durationSec + (next() < 0.5 ? 0.05 : 0);
+    }
+  }
+  return sing(notes, { glideSec: 0.12, scoopSemitones: 1.5, scoopSec: 0.05 });
+}
+/** Duas gravações ao mesmo tempo. */
+export const mix = (a: Recording, b: Recording): Recording => ({ sampleRate: a.sampleRate, samples: Float32Array.from({ length: Math.max(a.samples.length, b.samples.length) }, (_, i) => (a.samples[i] ?? 0) + (b.samples[i] ?? 0)) });
+
 export type MouthSound = "tum" | "pum" | "pa" | "ka" | "ts" | "tsss";
 export interface MouthHit { sound: MouthSound; startSec: number; level?: number }
 

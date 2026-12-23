@@ -13,6 +13,8 @@ let history = startHistory(emptySong());
 let revision = Date.now();
 let parts = 0;
 const recorded = new Map<string, number>();
+/** Quanto durou cada fala recebida. */
+let heardSeconds: number[] = [];
 let failNext = false;
 let unsaved = false;
 let turnDelayMs = 0;
@@ -98,12 +100,12 @@ async function route(request: IncomingMessage): Promise<{ status?: number; json:
   }
   // Só para os testes: zera tudo, faz o próximo pedido falhar ou atrasa as conversas.
   if (url === "POST /api/_teste") {
-    if (data.reset) { history = startHistory(emptySong()); revision++; parts = 0; recorded.clear(); }
+    if (data.reset) { heardSeconds = []; history = startHistory(emptySong()); revision++; parts = 0; recorded.clear(); }
     failNext = Boolean(data.failNext);
     unsaved = Boolean(data.unsaved);
     turnDelayMs = Number(data.turnDelayMs ?? 0);
     brain = data.keyless ? "offline" : "helium";
-    return { json: {} };
+    return { json: { heardSeconds } };
   }
   if (failNext) { failNext = false; return { status: 502, json: { error: "O Helium não respondeu. A música continua como estava." } }; }
   if (url === "POST /api/open") {
@@ -118,7 +120,10 @@ async function route(request: IncomingMessage): Promise<{ status?: number; json:
   else if (url === "POST /api/turn") {
     const turn = TurnRequestSchema.safeParse(data);
     if (!turn.success) return { status: 400, json: { error: turn.error.message } };
-    const reply = run(understand(turn.data.text ?? (turn.data.capture ? "teclado base" : "teclado assim"), turn.data.capture), turn.data.capture);
+    const { text, audio, capture } = turn.data;
+    // 16 mil amostras de 2 bytes por segundo, depois do cabeçalho.
+    if (audio) heardSeconds.push((Buffer.from(audio.base64, "base64").length - 44) / 32_000);
+    const reply = run(understand(text ?? (capture ? "teclado base" : "teclado assim"), capture), capture);
     // A música já mudou; só a resposta demora, como em uma rede lenta.
     await new Promise((done) => setTimeout(done, turnDelayMs));
     result = reply;

@@ -1,5 +1,5 @@
 import { isAudible, loopBeats, secondsToBeats, type Song } from "@songdev/core";
-import { LIVE_FRAME_SIZE, livePitch, type Rnnoise } from "@songdev/listen";
+import { LIVE_FRAME_SIZE, livePitch, SURE, type Rnnoise } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
 import { Sequence, SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
@@ -7,26 +7,24 @@ import { liveBeat } from "../mic/live.ts";
 import { listener, type Following } from "../mic/listener.ts";
 import type { Microphone, Take } from "../mic/microphone.ts";
 import { LiveCleaner, loadRnnoise, rawBlock } from "../mic/noise.ts";
-import { rms, speechAudio } from "../mic/speech.ts";
+import { joinSpeech, rms, speechAudio, spokenAudio } from "../mic/speech.ts";
 import { voiceTrace } from "../mic/trace.ts";
 import { currentEngine, openMicrophone, restMicrophone, studioEngine, voiceDelay, wakeAudio, whenMicrophoneIsLost } from "./audio.ts";
 import { ask } from "./request.ts";
 import { useSettings } from "./settings.ts";
 import { commandsDone, dismissNotice, needsKey, showNotice, useStudio, type Ask } from "./studio.ts";
-import { hearTake, hushTake, measure, previewTake, takePastLoop } from "./take.ts";
-import { isEmptyCapture, isTurn, nextTurn, useVoice } from "./voice-state.ts";
+import { hearTake, hushTake, measure, previewTake, takePastLoop, waitingRequest } from "./take.ts";
+import { isEmptyCapture, isTurn, nextTurn, useVoice, type SungTake } from "./voice-state.ts";
 
 const set = useVoice.setState;
 const get = useVoice.getState;
 
 const COUNT_IN_BEATS = 4;
-/** Guarda um pouco antes do tempo 0, porque muita gente entra adiantada. */
-const EARLY_SECONDS = 0.15;
-const SAME_START_SECONDS = 0.1;
 const TAP_MS = 350;
 const MAX_SECONDS = 60;
 
 const NO_KEY = "Para entender a fala, falta a chave do Gemini: ponha GEMINI_API_KEY no arquivo .env e reinicie o servidor. Sem ela dá para escrever o pedido e cantar.";
+const SPOKE_WITHOUT_KEY = "Separei a sua fala do canto, mas para entender o que você pediu falta a chave do Gemini: ponha GEMINI_API_KEY no arquivo .env e reinicie o servidor. Sem ela, escreva o pedido ou escolha o instrumento aqui.";
 const MUSIC_STOPPED = "A música parou no meio do canto, e sem ela não sei em que tempo cada nota caiu. Cante de novo.";
 
 /** Com o servidor desligado, nada do que a pessoa disser ou cantar chega à música. */
@@ -101,8 +99,8 @@ export async function finishTalking(): Promise<void> {
 
 interface Singing {
   mic: Microphone; take: Take; wasPlaying: boolean; startedAt: number; limit: ReturnType<typeof setTimeout>;
-  /** O Worker ouvindo a gravação que começa em `from`, no relógio do AudioContext. */
-  ahead: { following: Following; from: number } | null;
+  /** O Worker ouvindo a gravação enquanto ela acontece. */
+  following: Following | null;
   stopListening: () => void;
 }
 let singing: Singing | null = null;
@@ -131,28 +129,26 @@ export async function startSinging(): Promise<void> {
     startedMusic = !wasPlaying;
     if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS });
     if (!isTurn(turn)) return;
-    const startedAt = mic.ctx.currentTime, zero = engine.timeOf(0);
-    const ahead = singMode === "melodia" && zero !== null ? hearAhead(mic, recordingStart(wasPlaying, startedAt, zero, voiceDelay(engine, mic)), denoise) : null;
+    // A contagem também é gravada: dá para falar o pedido durante ela. O que não for fala nem canto sai depois.
+    const startedAt = mic.ctx.currentTime;
+    const ahead = singMode === "melodia" ? hearAhead(mic, startedAt, denoise) : null;
     const stopFollowing = followVoice(mic, rnnoise);
     singing = {
-      mic, wasPlaying, take: mic.record(), startedAt, ahead, stopListening: () => { stopFollowing(); ahead?.stop(); },
+      mic, wasPlaying, take: mic.record(), startedAt, following: ahead?.following ?? null, stopListening: () => { stopFollowing(); ahead?.stop(); },
       limit: setTimeout(() => void finishSinging(), MAX_SECONDS * 1000),
     };
     set({ step: wasPlaying ? "singing" : "counting" });
   } catch (error) { if (isTurn(turn)) fail(error); }
 }
 
-/** Onde a gravação começa: no botão, com a música já tocando, ou um pouco antes do tempo 0, depois da contagem. */
-const recordingStart = (wasPlaying: boolean, startedAt: number, zero: number, delay: number): number => (wasPlaying ? startedAt : zero + delay - EARLY_SECONDS);
-
 /** Manda o canto para o Worker enquanto ele acontece: quando a pessoa termina, quase tudo já foi medido. */
-function hearAhead(mic: Microphone, from: number, denoise: boolean): { following: Following; from: number; stop: () => void } | null {
+function hearAhead(mic: Microphone, from: number, denoise: boolean): { following: Following; stop: () => void } | null {
   const { sampleRate } = mic.ctx;
   const following = listener.follow(sampleRate, denoise);
   if (!following) return null;
   const sequence = new Sequence(from * sampleRate);
   const stop = mic.onBlock((block) => { const added = sequence.add(block); if (added) following.push(added); });
-  return { following, from, stop };
+  return { following, stop };
 }
 
 /** Com menos chance de voz que isto, o som é ruído e não aparece como nota na tela. */
@@ -195,32 +191,43 @@ function endSinging(): Singing | null {
 export async function finishSinging(): Promise<void> {
   if (get().step === "counting") { cancelVoice(); return; }
   if (get().step !== "singing" || !singing) return;
-  const { mic, take, wasPlaying, startedAt, ahead } = singing;
+  const { mic, take, wasPlaying, startedAt: from, following } = singing;
   const engine = studioEngine();
   const delay = voiceDelay(engine, mic);
   const zero = engine.timeOf(0);
   if (zero === null) { cancelVoice(); showNotice(MUSIC_STOPPED); return; }
-  const due = recordingStart(wasPlaying, startedAt, zero, delay);
-  // O atraso medido pode mudar um pouco durante o canto. Se mudou muito, a música recomeçou, e o que foi adiantado não vale.
-  const kept = ahead && Math.abs(ahead.from - due) < SAME_START_SECONDS ? ahead : null;
-  const from = kept?.from ?? due;
   const until = mic.ctx.currentTime + mic.inputLatency;
   const { song } = useStudio.getState();
   const startBeat = wasPlaying ? engine.scheduledPositionAt(from - delay)?.beat ?? 0 : secondsToBeats(from - delay - zero, song.bpm);
   const turn = nextTurn();
-  set({ step: "analysing", take: null, picked: null });
+  // A fala do canto anterior sai junto com ele.
+  set({ step: "analysing", take: null, picked: null, request: waitingRequest() });
   endSinging();
   startedMusic = false;
   if (!wasPlaying) { engine.pause(); engine.rewind(); }
   const recording = await take.finish(from, until);
-  const measured = await measure(recording, useSettings.getState().singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying }, { following: kept?.following ?? null });
+  const measured = await measure(recording, useSettings.getState().singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying }, { following });
+  const spoken = measured && await spokenRequest(measured);
   if (!isTurn(turn)) return;
-  set({ step: "idle", take: measured, picked: null });
+  // Só fala: vale como o botão Falar.
+  if (spoken && !measured.heard.talk?.sung) { set({ step: "idle" }); await ask(spoken); return; }
+  set({ step: "idle", take: measured, picked: null, ...(spoken ? { request: spoken } : {}) });
   if (!measured || isEmptyCapture(measured.capture)) return;
   const { request } = get();
-  // Se sobrou canto para fora do loop, a pessoa decide antes de o pedido seguir.
-  if (request && !takePastLoop(measured)?.bars) await ask(request);
+  // Se sobrou canto para fora do loop, ou se não é certo que havia fala, a pessoa decide antes de o pedido seguir.
+  const sure = !spoken || measured.heard.talk!.margin >= SURE;
+  if (request && sure && !takePastLoop(measured)?.bars) await ask(request);
   else hearTake();
+}
+
+/** O que a pessoa pediu falando, na mesma gravação do canto, junto com o que já esperava por ele. Sem a chave do Gemini a fala não serve, e um aviso explica. */
+async function spokenRequest({ heard: { talk }, recording, waiting }: SungTake): Promise<Ask | null> {
+  if (!talk) return null;
+  if (needsKey()) { showNotice(SPOKE_WITHOUT_KEY); return null; }
+  try {
+    const audio = await spokenAudio(recording, talk.spoken);
+    return waiting ? { ...waiting, audio: waiting.audio ? joinSpeech(waiting.audio, audio) : audio } : { audio };
+  } catch (error) { showNotice(errorText(error)); return null; }
 }
 
 // ---------- Cancelar ----------

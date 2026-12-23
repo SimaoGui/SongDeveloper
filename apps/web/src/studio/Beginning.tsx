@@ -19,7 +19,7 @@ export function Beginning() {
       <div className="comeco-texto">
         <div>
           <h1>Cantarole. O resto a gente acerta.</h1>
-          <p>Cante a primeira parte com “da” ou “ta”, uma sílaba por nota. Se sair do tom, o app procura a nota que você quis cantar.</p>
+          <p>Aperte Cantar, diga o que quer e cante em seguida: “uma guitarra dedilhando assim: da da da”. Se sair do tom, o app procura a nota que você quis cantar.</p>
         </div>
         <div className="pedir">
           <h3>Prefere pedir pronto?</h3>

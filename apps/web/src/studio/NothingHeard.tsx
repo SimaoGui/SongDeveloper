@@ -1,4 +1,4 @@
-import { remeasure } from "../state/take.ts";
+import { allSung, remeasure } from "../state/take.ts";
 import { useStudio } from "../state/studio.ts";
 import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
@@ -9,6 +9,7 @@ export function NothingHeard({ take }: { take: SungTake }) {
   const busy = useStudio((s) => s.thinking);
   const idle = useVoice((s) => s.step === "idle");
   const melody = take.heard.mode === "melodia", other = melody ? "batida" : "melodia";
+  if (take.heard.talk) return <OnlyTalk off={busy || !idle} />;
   return (
     <section className="nada" role="status">
       <div className="nada-texto">
@@ -22,3 +23,15 @@ export function NothingHeard({ take }: { take: SungTake }) {
     </section>
   );
 }
+
+/** Falou, não cantou, e não há a chave do Gemini para entender a fala. */
+const OnlyTalk = ({ off }: { off: boolean }) => (
+  <section className="nada" role="status">
+    <div className="nada-texto">
+      <h1>Ouvi você falar, mas não cantar.</h1>
+      <p>Fale o pedido e, na mesma gravação, cante a melodia com “da” ou “ta”. Se isso já era o canto, posso ouvir de novo como canto.</p>
+      <div className="botoes"><Button className="bt cheio" off={off} onClick={() => void allSung()}>Era tudo canto</Button></div>
+    </div>
+    <div className="nada-voz" aria-hidden="true"><VoiceTrace d={FLAT_VOICE} /></div>
+  </section>
+);

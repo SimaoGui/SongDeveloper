@@ -1,6 +1,7 @@
 import { beatsToSeconds } from "@songdev/core";
 import type { Engine } from "../audio/engine.ts";
 import { useStudio } from "./studio.ts";
+import type { Fit, Heard } from "../mic/analyse.ts";
 import type { SungTake } from "./voice-state.ts";
 
 const LOUD = 0.8;
@@ -21,9 +22,21 @@ export async function playVoice(engine: Engine, { recording, heard, fit }: SungT
   source.buffer = buffer;
   gain.gain.value = LOUD / Math.max(0.05, samples.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0));
   source.connect(gain).connect(ctx.destination);
-  const start = beatsToSeconds(fit.startBeat, fit.bpm);
-  source.start(zero + Math.max(0, start), Math.max(0, -start));
+  const { from, at, seconds } = sungPart(heard, fit, buffer.duration);
+  source.start(zero + Math.max(0, at), from + Math.max(0, -at), seconds);
   source.onended = () => { if (playing === mine) { stopVoice(); engine.pause(); } };
+}
+
+/**
+ * O trecho cantado da gravação e em que segundo da música ele toca. Sem fala é a gravação toda, no lugar em que ela foi cantada.
+ * Com fala, o canto vai para onde as notas dele estão, sem esperar as voltas em que a pessoa falava.
+ */
+export function sungPart({ talk, notes }: Pick<Heard, "talk" | "notes">, { startBeat, bpm, loopBeats, fromFirst }: Fit, total: number): { from: number; at: number; seconds: number } {
+  const start = beatsToSeconds(startBeat, bpm), first = notes[0];
+  if (!talk?.sung || !first) return { from: 0, at: start, seconds: total };
+  const [from, to] = talk.sung, loop = beatsToSeconds(loopBeats, bpm), lead = first.startSec - from;
+  const entry = fromFirst ? 0 : (((start + first.startSec) % loop) + loop) % loop;
+  return { from, at: entry - lead, seconds: to - from };
 }
 
 export function stopVoice(): void {

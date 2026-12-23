@@ -21,7 +21,8 @@ export async function ask(request: Ask): Promise<boolean> {
   if (!response) return false;
   if (response.needsCapture) {
     modeBefore ??= useSettings.getState().singMode;
-    useVoice.setState({ request });
+    // Se um canto já está na tela, o próximo toma o lugar dele, mas o pedido segue esperando.
+    useVoice.setState((s) => ({ request, take: s.take && { ...s.take, waiting: request } }));
     useSettings.setState({ singMode: response.needsCapture === "beat" ? "batida" : "melodia" });
   } else if (used || request === useVoice.getState().request) {
     // Outros pedidos no meio do caminho não apagam o que ainda espera o canto.

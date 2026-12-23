@@ -1,12 +1,15 @@
 import { applyCommand, emptySong, guessKey, keyLabel, midiToHz } from "@songdev/core";
-import { Ear, type DetectedNote, type Reading, type Recording } from "@songdev/listen";
+import { decodeWav, Ear, type DetectedNote, type Reading, type Recording } from "@songdev/listen";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { firstPass, fitToLoop, hearMelody, pastLoop, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
+import { firstPass, fitToLoop, hearMelody, pastLoop, settle, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
+import { encodePcm16, toBase64 } from "../src/audio/wav.ts";
 import type { HearJob } from "../src/mic/hear.ts";
 import type { ListenMessage } from "../src/mic/listen.worker.ts";
 import { Cancelled, Listener, type WorkerLike } from "../src/mic/listener.ts";
 import { rnnoiseFromDisk } from "../../../packages/listen/test/rnnoise.ts";
-import { addNoise, phrase, sing } from "../../../packages/listen/test/voice.ts";
+import { joinSpeech } from "../src/mic/speech.ts";
+import { sungPart } from "../src/state/voice-playback.ts";
+import { addNoise, mix, phrase, sing, speak } from "../../../packages/listen/test/voice.ts";
 
 const FIT: Fit = { bpm: 120, loopBeats: 16, startBeat: 0, fromStart: false, strength: 1, help: "cantei", version: 0, key: null, fromFirst: false };
 const sung = (midi: number, startSec: number, durationSec = 0.4): DetectedNote => ({ midi, hz: midiToHz(midi), startSec, durationSec, confidence: 1, level: 0.8 });
@@ -114,13 +117,41 @@ describe("ajuda na afinação", () => {
     const first = [57.3, 60.2, 63.7, 62.2, 59.8, 57.3], second = [56.9, 59.7, 64.2, 61.8, 60.3, 56.8];
     const { samples, sampleRate } = sing([...phrase(first, 0.5, "da"), ...phrase(second, 0.5, "da").map((note) => ({ ...note, startSec: note.startSec + 4 }))]);
     const listened = new Ear(sampleRate, null).finish(samples), placing: Fit = { ...FIT, loopBeats: 8 };
-    const joined = hearMelody(listened, placing, null), alone = hearMelody(listened, placing, null, false);
+    const joined = hearMelody(listened, placing, null), alone = hearMelody(listened, placing, null, { join: false });
     expect([joined.laps, joined.joined, alone.laps, alone.joined]).toEqual([2, true, 2, false]);
     expect([joined.notes.length, alone.notes.length]).toEqual([6, 12]);
     [57.1, 59.95, 63.95, 62, 60.05, 57.05].forEach((midi, i) => expect(Math.abs(joined.notes[i]!.midi - midi)).toBeLessThan(0.15));
     expect(joined.curves).toEqual(alone.curves.slice(0, 6));
     expect(pastLoop(joined, placing)).toBeNull();
     expect(pitches(joined, placing)).toEqual(["A3@0.5", "C4@1.5", "E4@2.5", "D4@3.5", "C4@4.5", "A3@5.5"]);
+  });
+  it("o que a pessoa fala antes de cantar não vira nota, e a melodia vai para o tempo 1", () => {
+    // Falou desde a contagem (batida -4) até a batida 3,6 e cantou a partir da 4,1, no andamento de 120.
+    const { samples, sampleRate } = mix(speak([[0.2, 3.3]]), sing(phrase([57, 60, 64, 62, 60, 57], 0.5, "da", 4.05)));
+    const listened = new Ear(sampleRate, null).finish(samples), placing: Fit = { ...FIT, startBeat: -4, fromStart: true };
+    const heard = hearMelody(listened, placing, null);
+    expect(heard.talk!.spoken).toEqual([[0, heard.talk!.sung![0]]]);
+    expect(heard.notes).toHaveLength(6);
+    expect(settle(placing, heard.talk, heard.notes[0])).toBe(placing);
+    expect(pitches(heard, { ...placing, fromFirst: true })).toEqual(["A3@0", "C4@1", "E4@2", "D4@3", "C4@4", "A3@5"]);
+    expect(pitches(heard, placing)[0]).toBe("A3@4");
+    const { from, at, seconds } = sungPart(heard, { ...placing, fromFirst: true }, samples.length / sampleRate);
+    expect(at + heard.notes[0]!.startSec - from).toBeCloseTo(0);
+    expect(from + seconds).toBeCloseTo(heard.talk!.sung![1]);
+    const all = hearMelody(listened, placing, null, { split: false });
+    expect(all.talk).toBeUndefined();
+    expect(all.notes.length).toBeGreaterThan(8);
+  });
+  it("sem fala, o que soou na contagem fica de fora, e quem cantou antes de ela acabar depois de falar não perde nota", () => {
+    const { samples, sampleRate } = sing([{ midi: 57, startSec: 0.4, durationSec: 0.6 }, { midi: 60, startSec: 1.6, durationSec: 0.7 }, { midi: 64, startSec: 2.5, durationSec: 0.5 }]);
+    const placing: Fit = { ...FIT, startBeat: -4, fromStart: true };
+    const heard = hearMelody(new Ear(sampleRate, null).finish(samples), placing, null);
+    expect(pitches(heard, placing)).toEqual(["C4@0", "E4@1"]);
+    expect(sungPart(heard, placing, 3)).toEqual({ from: 0, at: -2, seconds: 3 });
+    const spoke = { spoken: [[0, 0.5]] as [number, number][], sung: [0.5, 3] as [number, number], margin: 50 };
+    expect(settle(placing, spoke, { startSec: 1 }).startBeat).toBe(12);
+    expect(settle(placing, spoke, { startSec: 1.9 })).toBe(placing);
+    expect(settle({ ...placing, fromStart: false }, spoke, { startSec: 1 }).startBeat).toBe(-4);
   });
   it("com o supressor, o ruído não vira nota e a pessoa pode ouvir a gravação limpa", async () => {
     const rnnoise = await rnnoiseFromDisk();
@@ -134,10 +165,17 @@ describe("ajuda na afinação", () => {
   });
 });
 
+it("a fala que já esperava um canto e a que veio com ele viram uma só, com uma pausa no meio", () => {
+  const speech = (seconds: number, value: number) => ({ mimeType: "audio/wav" as const, base64: toBase64(encodePcm16([new Float32Array(16_000 * seconds).fill(value)], 16_000)) });
+  const { samples, sampleRate } = decodeWav(Uint8Array.from(atob(joinSpeech(speech(1, 0.5), speech(0.5, -0.25)).base64), (c) => c.charCodeAt(0)));
+  expect([sampleRate, samples.length]).toEqual([16_000, 16_000 * 1.8]);
+  [0.5, 0, -0.25].forEach((value, i) => expect(samples[[8000, 18_000, 25_000][i]!]).toBeCloseTo(value, 3));
+});
+
 describe("medida fora da linha principal", () => {
   afterEach(() => { vi.useRealTimers(); });
   const recording: Recording = { samples: Float32Array.of(0.1, 0.2, 0.3), sampleRate: 48_000 };
-  const job: HearJob = { recording, mode: "melodia", placing: FIT, key: null, denoise: true, join: true };
+  const job: HearJob = { recording, mode: "melodia", placing: FIT, key: null, denoise: true, join: true, split: true };
   const answer = melody(sung(60, 0));
   type Asked = Extract<ListenMessage, { type: "hear" }>;
   function fake(react: (worker: WorkerLike, message: Asked) => void) {

@@ -13,13 +13,15 @@ export interface HearJob {
   denoise: boolean;
   /** Juntar as voltas em que a pessoa repetiu a frase. */
   join: boolean;
+  /** Separar o que a pessoa falou do que ela cantou. */
+  split: boolean;
 }
 
 /** Na batida o som fica como veio: "ts" e "pá" são ruído, e o supressor os apagaria. */
-export async function hear({ recording, mode, placing, key, profile, denoise, join }: HearJob, ear?: Ear): Promise<Heard> {
-  if (mode === "batida") return hearBeat(recording, profile);
+export async function hear({ recording, mode, placing, key, profile, denoise, join, split }: HearJob, ear?: Ear): Promise<Heard> {
+  if (mode === "batida") return hearBeat(recording, placing, profile);
   ear ??= await openEar(recording.sampleRate, denoise);
-  return hearMelody(ear.finish(recording.samples), placing, key, join);
+  return hearMelody(ear.finish(recording.samples), placing, key, { join, split });
 }
 
 export const openEar = async (sampleRate: number, denoise: boolean): Promise<Ear> => new Ear(sampleRate, denoise ? await loadRnnoise() : null);

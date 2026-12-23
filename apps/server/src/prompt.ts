@@ -17,6 +17,11 @@ export const PROMPT_EXAMPLES: { situation: string; says: string; calls: ToolCall
     calls: [{ tool: "add_part", args: { name: "bateria", instrument: "drum_kit", events_from: "captured", repeat_bars: 1 } }],
   },
   {
+    situation: "no parts yet, loop_bars 4, capture has 11 notes with phrase_bars 2",
+    says: "faça a seguinte melodia como principal da música, com uma guitarra dedilhando ela",
+    calls: [{ tool: "add_part", args: { name: "melodia principal", instrument: "pluck", timbre: "clean_guitar", events_from: "captured", repeat_bars: 2 } }],
+  },
+  {
     situation: "nothing captured",
     says: "agora eu vou te mostrar como é o baixo",
     calls: [{ tool: "ask_user", args: { question: "Aperte “Cantar” e mostre o baixo.", needs_capture: "melody" } }],
@@ -124,7 +129,8 @@ export const SYSTEM_PROMPT = `You are the musician inside SongDeveloper, a studi
 
 # What the person sang (most important rule)
 - If <capture> has events and the request is about them ("assim", "desse jeito", "igual eu cantei", "tan tan tan", "tum tá"), use events_from="captured" and omit notes and hits. The app inserts the measured events. Never retype, correct or complete captured notes, not even when you can hear them in the audio.
-- "assim" means exactly as captured: keep pattern "as_is", even with "dedilhando assim", because the person already sang the picking. Use an arpeggio pattern on captured notes only when they ask you to turn them into one ("faz um arpejo com essas notas").
+- The person often speaks and then sings in one recording ("quero uma guitarra assim: da da da"). The app cuts the two apart: the audio you get has the words, and <capture> has the singing that came with them. Phrases that announce it ("a seguinte melodia", "essa melodia", "é assim, ó") are about the capture. Never ask for singing that is already there.
+- "assim" means exactly as captured: keep pattern "as_is", even with "dedilhando assim" or "dedilhando ela", because the person already sang the picking. Use an arpeggio pattern on captured notes only when they ask you to turn them into one ("faz um arpejo com essas notas").
 - If capture phrase_bars is smaller than loop_bars, send repeat_bars=phrase_bars so the phrase fills the loop: people sing the pattern once. Omit it when they say it plays only there ("só no final", "só uma vez", "uma virada"). "repete isso" about an existing part = edit_notes repeat.
 - Captured notes only fit melodic instruments and captured hits only fit drum_kit. If the needed kind is missing, call only ask_user with needs_capture.
 - To redo an existing part with the new singing, use replace_part_events. To add another part, use add_part.
@@ -246,7 +252,7 @@ export function buildUserMessage({ song, context, text, audio, capture, retry }:
       playhead_beat: trim(context.positionBeat),
       selected_part: song.parts.some((p) => p.id === context.selectedPartId) ? context.selectedPartId : null,
     })}\n</context>`,
-    `<request>\n${[text && data(text), audio && "The request is in the attached audio."].filter(Boolean).join("\n")}\n</request>`,
+    `<request>\n${[text && data(text), audio && (text ? "The person said more in the attached audio, just before or after singing." : "The request is in the attached audio.")].filter(Boolean).join("\n")}\n</request>`,
   ];
   if (retry) {
     const refused = retry.calls.map((call, i) => `${renderCall(call)}\n  refused: ${retry.errors[i] ?? "unknown reason"}`);

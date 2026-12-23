@@ -1,7 +1,7 @@
 import type { Capture, InstrumentId } from "@songdev/core";
 import type { Recording } from "@songdev/listen";
 import { create } from "zustand";
-import type { Edits, Fit, Fitted, Heard } from "../mic/analyse.ts";
+import type { Edits, Fit, Fitted, Heard, Placing } from "../mic/analyse.ts";
 import type { Ask } from "./studio.ts";
 
 /** "analysing" é o canto virando notas, e "sending", a fala a caminho. "measuring" é a medida do atraso, em Ajustes: também ocupa o microfone e a música. */
@@ -10,6 +10,12 @@ export type MicStep = "idle" | "opening-speech" | "opening-song" | "talking" | "
 /** Um canto gravado e já medido, à espera de um nome. */
 export interface SungTake extends Fitted {
   recording: Recording; heard: Heard; fit: Fit; edits: Edits;
+  /** Onde a gravação caiu na música, para medir de novo. Se a pessoa falou antes, o canto em `fit` pode estar uma volta adiante. */
+  placing: Placing;
+  /** O pedido que já esperava este canto. A fala gravada junto entra em `request`, e volta a ser só este se o canto for descartado. */
+  waiting: Ask | null;
+  /** A fala foi separada do canto. A pessoa pode dizer que era tudo canto. */
+  split: boolean;
   /** Instrumento em que o canto vai entrar na música, e com que ele soa enquanto isso. */
   playAs: InstrumentId;
   /** O que o botão Ouvir toca. */

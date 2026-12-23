@@ -1,5 +1,5 @@
-import { guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type Note, type VoiceLine } from "@songdev/core";
-import { detectHits, findLaps, hitsToLoop, joinLaps, notesToLoop, readingToLoop, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type Listened, type PitchFrame, type Reading, type Recording } from "@songdev/listen";
+import { beatsToSeconds, guessKey, hzToMidi, LOOP_BARS, pitchToMidi, midiToPitch, secondsToBeats, type Capture, type Hit, type Key, type Note, type VoiceLine } from "@songdev/core";
+import { detectHits, findLaps, findTalk, hitsToLoop, joinLaps, notesToLoop, readingToLoop, understandMelody, type DetectedHit, type DetectedNote, type DrumProfile, type Listened, type PitchFrame, type Reading, type Recording, type Talk } from "@songdev/listen";
 
 export type SingMode = "melodia" | "batida";
 /** Quanto o app mexe no que foi cantado: só arredonda, leva para o tom ou procura a melodia que a pessoa quis cantar. */
@@ -17,6 +17,8 @@ export interface Heard {
   /** Quantas vezes a pessoa cantou a mesma frase. Com `joined`, `notes` é a média das voltas, e `curves`, a voz da primeira. */
   laps: number;
   joined: boolean;
+  /** Onde a pessoa falou e onde cantou. Só existe se ela falou: "quero uma guitarra assim: da da da". */
+  talk?: Talk;
   /** A gravação sem o ruído, para a pessoa ouvir. Não existe se o supressor estava desligado. */
   clean?: Recording;
 }
@@ -27,7 +29,7 @@ export interface Placing {
   loopBeats: number;
   /** Batida do loop na primeira amostra. Pode ser negativa: a gravação começa um pouco antes do tempo 0. */
   startBeat: number;
-  /** A gravação começou na contagem: quem entrou adiantado conta como tempo 0, e não como fim da volta. */
+  /** A gravação começou na contagem: o som de antes do tempo 0 não é canto, e quem entrou adiantado conta como tempo 0, e não como fim da volta. */
   fromStart: boolean;
 }
 export interface Fit extends Placing {
@@ -66,19 +68,44 @@ const GRID = 0.25;
 const DOUBT = 0.6;
 const MAX_OPTIONS = 3;
 
+/** Muita gente entra adiantada: isto antes do tempo 0 ainda é o começo do canto. */
+const EARLY_SECONDS = 0.15;
+/** Uma nota que vem da contagem só vale se dura isto depois dela. */
+const MIN_REST_SECONDS = 0.1;
+
+/** Quando o canto começa a valer, em segundos da gravação: o som da contagem fica de fora. */
+const singingFrom = ({ bpm, startBeat, fromStart }: Placing): number => (fromStart ? Math.max(0, -beatsToSeconds(startBeat, bpm) - EARLY_SECONDS) : 0);
+const afterCount = (notes: readonly DetectedNote[], from: number): DetectedNote[] =>
+  notes.map((note) => (note.startSec >= from ? note : { ...note, startSec: from, durationSec: note.startSec + note.durationSec - from }))
+    .filter(({ startSec, durationSec }) => startSec > from || durationSec > MIN_REST_SECONDS || from === 0);
+
+/**
+ * Quem fala na contagem pode começar a cantar antes de ela acabar. Aí o canto vale na volta seguinte, no mesmo tempo do metrônomo,
+ * para nenhuma nota se perder.
+ */
+export function settle(placing: Placing, talk: Talk | undefined, first: { startSec: number } | undefined): Placing {
+  if (!talk || !first || !placing.fromStart) return placing;
+  const early = -(placing.startBeat + secondsToBeats(first.startSec, placing.bpm)) - GRID * 2;
+  return early <= 0 ? placing : { ...placing, startBeat: placing.startBeat + Math.ceil(early / placing.loopBeats) * placing.loopBeats };
+}
+
 /**
  * Procura a melodia no que foi ouvido. Com `join`, a frase repetida a cada volta do loop vira uma só.
+ * Com `split`, o que a pessoa falou antes ou depois de cantar não vira nota.
  * Pesado, como `hearBeat`: rodam no Worker, para a música não falhar. Veja listener.ts.
  */
-export function hearMelody({ notes: all, frames, voice, recording }: Listened, placing: Placing, key: Key | null, join = true): Heard {
+export function hearMelody({ notes: heard, frames, voice, recording }: Listened, given: Placing, key: Key | null, { join = true, split = true }: { join?: boolean; split?: boolean } = {}): Heard {
+  const found = split ? findTalk(frames, heard) : undefined, talk = found?.spoken.length ? found : undefined, sung = talk?.sung;
+  const all = !talk ? afterCount(heard, singingFrom(given)) : sung ? heard.filter(({ startSec }) => startSec >= sung[0] && startSec < sung[1]) : [];
+  const placing = settle(given, talk, all[0]);
   const repeated = findLaps(all, (placing.loopBeats * 60) / placing.bpm), joined = join && repeated !== null;
   const notes = joined ? joinLaps(all, repeated) : all;
   return {
     mode: "melodia", notes, hits: [], readings: understandMelody(notes, { ...placing, ...(key ? { key } : {}) }), curves: notes.map((_, i) => curveOf(frames, all[i]!)),
-    laps: 1 + (repeated?.others.length ?? 0), joined, ...(voice ? { clean: recording } : {}),
+    laps: 1 + (repeated?.others.length ?? 0), joined, ...(talk ? { talk } : {}), ...(voice ? { clean: recording } : {}),
   };
 }
-export const hearBeat = (recording: Recording, profile?: DrumProfile): Heard => ({ mode: "batida", notes: [], hits: detectHits(recording, profile), readings: [], curves: [], laps: 1, joined: false });
+export const hearBeat = (recording: Recording, placing: Placing, profile?: DrumProfile): Heard => ({ mode: "batida", notes: [], hits: detectHits(recording, profile).filter((hit) => hit.startSec >= singingFrom(placing)), readings: [], curves: [], laps: 1, joined: false });
 
 /** Um ponto a cada 30 ms basta para o desenho. */
 const CURVE_EVERY = 3;
