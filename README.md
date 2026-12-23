@@ -23,6 +23,22 @@ GEMINI_API_KEY=sua-chave
 
 Se o `.env` não existir, copie o `.env.example`. A chave fica só no seu computador; não a coloque em outro arquivo nem no Git.
 
+## No celular
+
+Dá para abrir no seu celular sem hospedar nada. O app continua no computador, e o celular chega até ele pelo [Tailscale](https://tailscale.com), uma rede privada só com os seus aparelhos.
+
+1. Instale o Tailscale no computador e no celular e entre com a mesma conta nos dois.
+2. No computador, rode `tailscale serve --bg 5173`. Na primeira vez, ele pede para ativar o HTTPS e mostra o link. No fim aparece o endereço, como `https://meu-pc.exemplo.ts.net`. O nome do computador passa a constar em um [registro público](https://tailscale.com/docs/how-to/set-up-https-certificates) de certificados, mas só os seus aparelhos conseguem abrir o endereço.
+3. Coloque esse endereço no arquivo `.env` e rode `npm run dev` de novo:
+
+```
+SONGDEV_PRIVATE_HOST=meu-pc.exemplo.ts.net
+```
+
+4. Com o Tailscale ligado no celular, abra o endereço no navegador.
+
+O computador precisa ficar ligado, com o app aberto. A música é a mesma nos dois. Para parar, rode `tailscale serve reset`. Não use `tailscale funnel`: ele abre o endereço para a internet inteira.
+
 ## Ruído
 
 O microfone passa por um supressor de ruído que roda no próprio navegador, para ventilador, teclado e chuva não virarem nota. Ele é o [RNNoise](https://github.com/xiph/rnnoise), da Xiph.Org, sob licença BSD; o texto completo está em [RNNOISE.txt](apps/web/public/licencas/RNNOISE.txt). Dá para desligar em Ajustes.

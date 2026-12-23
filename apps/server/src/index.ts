@@ -9,6 +9,7 @@ export { BrainError, CancelledError, createLog, redact, RequestError, type Log }
 export { partIdFor } from "./ids.ts";
 export { HeliumBrain, type GenAiClient, type HeliumOptions } from "./helium.ts";
 export { OfflineBrain } from "./offline.ts";
+export { privateHost } from "./private-host.ts";
 export { buildUserMessage, SYSTEM_PROMPT } from "./prompt.ts";
 export { SongStore, type StoreOptions } from "./store.ts";
 export { runCommand, runTurn, type TurnDeps } from "./turn.ts";
