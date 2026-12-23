@@ -136,11 +136,11 @@ describe("linha da voz", () => {
 describe("timbres", () => {
   const withPiano = (args: object = {}) => must(emptySong(), "add_part", { name: "Teclado base", instrument: "piano", events_from: "captured", ...args }, sung);
 
-  it("todo instrumento tem de quatro a oito, com nomes que não se repetem", () => {
+  it("todo instrumento tem de quatro a nove, com nomes que não se repetem", () => {
     for (const instrument of INSTRUMENTS) {
       const own = timbresOf(instrument);
       expect(own.length, instrument).toBeGreaterThanOrEqual(4);
-      expect(own.length, instrument).toBeLessThanOrEqual(8);
+      expect(own.length, instrument).toBeLessThanOrEqual(9);
       expect(new Set(own.map((id) => TIMBRES[id].label)).size).toBe(own.length);
     }
     expect(new Set(TIMBRE_IDS.map((id) => TIMBRES[id].name)).size).toBe(TIMBRE_IDS.length);

@@ -10,6 +10,9 @@ const PROGRESSION = { minor: [0, 5, 2, 6], major: [0, 4, 5, 3] } as const;
 /** Acorde diminuto: soa tenso demais para uma base. */
 const DIMINISHED = { minor: 1, major: 6 } as const;
 
+/** Instrumentos de uma nota por vez, que fazem a melodia. */
+const SOLOISTS: readonly InstrumentId[] = ["synth_lead", "flute", "saxophone", "brass", "woodwinds"];
+
 const note = (midi: number, startBeat: number, beats: number, velocity: number) => ({ pitch: midiToPitch(midi), startBeat, beats, velocity });
 const pitchClass = (midi: number): number => midi % 12;
 
@@ -54,7 +57,7 @@ export function arrange(instrument: InstrumentId, song: Song, request: string): 
   const wantsChords = /\b(acordes?|bloco)\b/.test(request);
   const wantsArpeggio = /\b(arpej|dedilh)/.test(request);
 
-  if (instrument === "bass_electric" || instrument === "bass_synth") {
+  if (instrument === "bass_electric" || instrument === "bass_synth" || /\btuba\b/.test(request)) {
     const disco = /\b(disco|house|dance|eletronic)/.test(request);
     return {
       notes: bars.flatMap(({ degree, from }) => {
@@ -64,11 +67,18 @@ export function arrange(instrument: InstrumentId, song: Song, request: string): 
       }),
     };
   }
-  if (instrument === "synth_lead" || /\b(melodia|solo) (de|com|no) /.test(request)) {
+  // As três notas ficam sempre na mesma oitava, então a mão quase não se mexe entre os acordes.
+  const chord = (degree: number, low: number) => [0, 2, 4].map((steps) => low + ((scale.at(degree, 48, steps) - low) % 12 + 12) % 12).sort((a, b) => a - b);
+  if (instrument === "brass" && /\b(metais|naipe|sopros|trompetes|trombones|trompas)\b/.test(request)) {
+    // O naipe responde em golpes curtos, fora do tempo forte.
+    return { notes: bars.flatMap(({ degree, from }) => [[0, 0.5, 0.8], [1.5, 0.5, 0.9], [3.5, 0.5, 0.85]].flatMap(([at, beats, velocity]) => chord(degree, 55).map((m) => note(m, from + at!, beats!, velocity!)))) };
+  }
+  if (SOLOISTS.includes(instrument) || /\b(melodia|solo) (de|com|no) /.test(request)) {
+    const low = /\b(trombone|trompa|fagote|baritono|tenor)\b/.test(request) ? 48 : 60;
     return {
       notes: bars.flatMap(({ degree, from }, bar) => {
         const phrase = bar % 2 === 0 ? [[4, 0, 1], [2, 1, 0.5], [3, 1.5, 0.5], [4, 2, 1.5]] : [[2, 0, 1.5], [1, 1.5, 0.5], [0, 2, 1.5]];
-        return phrase.map(([steps, at, beats]) => note(scale.at(degree, 60, steps), from + at!, beats!, at === 0 ? 0.85 : 0.7));
+        return phrase.map(([steps, at, beats]) => note(scale.at(degree, low, steps), from + at!, beats!, at === 0 ? 0.85 : 0.7));
       }),
     };
   }
@@ -81,13 +91,11 @@ export function arrange(instrument: InstrumentId, song: Song, request: string): 
       step_beats: /\brapid/.test(request) ? 0.25 : 0.5,
     };
   }
-  // As três notas ficam sempre na mesma oitava, então a mão quase não se mexe entre os acordes.
-  const low = instrument === "strings" ? 60 : 52;
-  const chord = (degree: number) => [0, 2, 4].map((steps) => low + ((scale.at(degree, 48, steps) - low) % 12 + 12) % 12).sort((a, b) => a - b);
+  const low = instrument === "strings" || /\bfeminin/.test(request) ? 60 : 52;
   if (instrument === "piano" || instrument === "electric_piano") {
-    return { notes: bars.flatMap(({ degree, from }) => [[0, 1.5, 0.85], [1.5, 1, 0.65], [2.5, 1.5, 0.75]].flatMap(([at, beats, velocity]) => chord(degree).map((m) => note(m, from + at!, beats!, velocity!)))) };
+    return { notes: bars.flatMap(({ degree, from }) => [[0, 1.5, 0.85], [1.5, 1, 0.65], [2.5, 1.5, 0.75]].flatMap(([at, beats, velocity]) => chord(degree, low).map((m) => note(m, from + at!, beats!, velocity!)))) };
   }
-  return { notes: bars.flatMap(({ degree, from }) => chord(degree).map((m) => note(m, from, BEATS_PER_BAR, 0.65))), pattern: "block_chords" };
+  return { notes: bars.flatMap(({ degree, from }) => chord(degree, low).map((m) => note(m, from, BEATS_PER_BAR, 0.65))), pattern: "block_chords" };
 }
 
 function drums(loopBars: number, request: string): Hit[] {

@@ -1,4 +1,4 @@
-import { isInKey, isSongCommand, parseCommand, pitchToMidi, type Song } from "@songdev/core";
+import { INSTRUMENTS, isInKey, isSongCommand, parseCommand, pitchToMidi, type Song } from "@songdev/core";
 import { describe, expect, it } from "vitest";
 import { OfflineBrain, runTurn } from "../src/index.ts";
 import { arrange, chordDegrees } from "../src/arrange.ts";
@@ -95,7 +95,20 @@ describe("frases em português, com teclado, baixo e bateria na música", () => 
   it.each<[string, object[]]>([
     ["quero um piano de bar", [adds("piano", "piano", "bar_piano")]],
     ["põe um violino", [adds("violino", "strings", "violin")]],
-    ["coloca um coro bem baixinho", [adds("coro", "synth_pad", "choir"), mix("coro", { volume_change_db: -9 })]],
+    ["coloca um coro bem baixinho", [adds("coro", "voices"), mix("coro", { volume_change_db: -9 })]],
+    ["quero um coral feminino", [adds("coral", "voices", "women_choir")]],
+    ["um coral gospel", [adds("coral", "voices", "gospel_choir")]],
+    ["um sax tenor", [adds("saxofone", "saxophone", "tenor_sax")]],
+    ["um saxofone mais alto", [adds("saxofone", "saxophone"), mix("saxofone", { volume_change_db: 5 })]],
+    ["coloca uma flauta doce", [adds("flauta", "flute", "recorder")]],
+    ["coloca umas flautas", [adds("flautas", "flute")]],
+    ["um trompete com surdina", [adds("trompete", "brass", "muted_trumpet")]],
+    ["um naipe de metais", [adds("metais", "brass", "brass_section")]],
+    ["um clarinete", [adds("clarinete", "woodwinds", "clarinet")]],
+    ["uma gaita", [adds("gaita", "woodwinds", "harmonica")]],
+    ["uma guitarra de jazz", [adds("guitarra", "pluck", "jazz_guitar")]],
+    ["troca o teclado por um sax soprano", [sound("teclado-base", "saxophone", "soprano_sax")]],
+    ["muda o teclado para um coral feminino", [sound("teclado-base", "voices", "women_choir")]],
     ["quero um baixo ácido", [adds("baixo 2", "bass_synth", "acid_bass")]],
     ["uma guitarra com distorção e um violão de aço", [adds("guitarra", "pluck", "distortion_guitar"), adds("violão", "pluck", "steel_guitar")]],
     ["um pad escuro", [adds("pad", "synth_pad", "dark_pad")]],
@@ -118,7 +131,7 @@ describe("frases em português, com teclado, baixo e bateria na música", () => 
     ["muda para o próximo timbre do baixo", [sound("baixo", "bass_electric", "pick_bass")]],
     ["som de 808 na bateria", [sound("bateria", "drum_kit", "kit_808")]],
     ["quero violinos em pizzicato", [adds("violinos", "strings", "pizzicato")]],
-    ["muda o som do teclado", [sound("teclado-base", "electric_piano", "ep_80s")]],
+    ["muda o som do teclado", [sound("teclado-base", "electric_piano", "wurlitzer")]],
     ["troca o timbre da bateria", [sound("bateria", "drum_kit", "kit_808")]],
   ])("timbre: %s", async (text, expected) => {
     for (const spoken of [text, text.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase()]) {
@@ -205,10 +218,9 @@ describe("canto no modo sem chave", () => {
 
 describe("partes escritas sem IA", () => {
   const keys = [{ tonic: "A", mode: "minor" }, { tonic: "F#", mode: "major" }, { tonic: "D#", mode: "minor" }] as const;
-  const instruments = ["piano", "electric_piano", "organ", "pluck", "synth_lead", "synth_pad", "strings", "bass_synth", "bass_electric", "drum_kit"] as const;
 
   it("ficam no tom, enchem o loop e passam pelas regras da música", () => {
-    for (const key of keys) for (const loopBars of [1, 2, 4, 8] as const) for (const instrument of instruments) for (const style of ["", "disco", "calma, com acordes"]) {
+    for (const key of keys) for (const loopBars of [1, 2, 4, 8] as const) for (const instrument of INSTRUMENTS) for (const style of ["", "disco", "calma, com acordes", "um naipe de metais", "um trombone"]) {
       const start: Song = { schema: 1, bpm: 110, key, loopBars, parts: [] };
       const parsed = parseCommand("add_part", { name: "x", instrument, events_from: "written", ...arrange(instrument, start, style) });
       expect(parsed.ok && isSongCommand(parsed.command)).toBe(true);

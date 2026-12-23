@@ -9,6 +9,7 @@ export type Mix = Pick<Part, "volumeDb" | "darkness" | "reverb" | "echo">;
 /** Lugar fixo de cada instrumento no estéreo. Graves e bateria ficam no centro. */
 const PLACE: Record<InstrumentId, number> = {
   piano: -0.16, electric_piano: 0.16, organ: -0.2, pluck: 0.26, synth_lead: 0.08, synth_pad: 0, strings: 0,
+  voices: 0, flute: 0.1, saxophone: -0.08, brass: 0.12, woodwinds: -0.12,
   bass_synth: 0, bass_electric: 0, drum_kit: 0,
 };
 const RAMP = 0.018;

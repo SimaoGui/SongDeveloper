@@ -24,7 +24,7 @@ const FIRMNESS = [
   { name: "Médio", value: 0.75, tip: "Puxa para o tempo sem endurecer." },
   { name: "Firme", value: 1, tip: "Coloca cada batida bem no tempo." },
 ];
-const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "pluck", "synth_lead", "synth_pad", "strings", "bass_electric"];
+const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "pluck", "strings", "voices", "flute", "saxophone", "brass", "synth_lead", "synth_pad", "bass_electric"];
 
 /** Depois de cantar: conferir, corrigir notas e escolher com que som tocar. */
 export function Review({ take }: { take: SungTake }) {

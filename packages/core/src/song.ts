@@ -3,14 +3,15 @@ import { pitchToMidi, TONICS } from "./music.ts";
 import { TIMBRE_IDS } from "./timbres.ts";
 
 export const INSTRUMENTS = [
-  "piano", "electric_piano", "organ", "pluck", "synth_lead", "synth_pad", "strings",
+  "piano", "electric_piano", "organ", "pluck", "strings", "voices", "flute", "saxophone", "brass", "woodwinds", "synth_lead", "synth_pad",
   "bass_synth", "bass_electric", "drum_kit",
 ] as const;
 export type InstrumentId = (typeof INSTRUMENTS)[number];
 
 export const INSTRUMENT_LABELS: Record<InstrumentId, string> = {
   piano: "piano", electric_piano: "teclado", organ: "órgão", pluck: "dedilhado", synth_lead: "sintetizador solo",
-  synth_pad: "pad", strings: "cordas", bass_synth: "baixo sintetizado", bass_electric: "baixo elétrico", drum_kit: "bateria",
+  strings: "cordas", voices: "coral", flute: "flauta", saxophone: "saxofone", brass: "metais", woodwinds: "madeiras", synth_pad: "pad",
+  bass_synth: "baixo sintetizado", bass_electric: "baixo elétrico", drum_kit: "bateria",
 };
 
 export const DRUMS = ["kick", "snare", "hihat_closed", "hihat_open", "clap", "tom"] as const;

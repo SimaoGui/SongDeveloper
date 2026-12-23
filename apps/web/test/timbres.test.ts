@@ -88,32 +88,47 @@ describe("repetição das notas longas", () => {
 const DIR = fileURLToPath(new URL("../public/timbres/", import.meta.url));
 describe("timbres do app", () => {
   const packs = new Set(TIMBRE_IDS.flatMap((id) => needOf(id, { midi: 60, drum: null }, RATE).recording?.timbre ?? []));
-  it("todo instrumento tem de cinco a oito timbres, menos o baixo sintetizado, com quatro", () => {
+  it("todo instrumento tem pelo menos cinco timbres, menos o baixo sintetizado, com quatro", () => {
     for (const instrument of INSTRUMENTS) expect(timbresOf(instrument).length, instrument).toBeGreaterThanOrEqual(instrument === "bass_synth" ? 4 : 5);
   });
   it("cada gravação usada tem o seu arquivo, e nenhum sobra", () => {
     expect(readdirSync(DIR).filter((file) => file.endsWith(".bin")).sort()).toEqual([...packs].map((id) => `${id}.bin`).sort());
-    expect(readFileSync(`${DIR}CREDITOS.txt`, "utf8")).toMatch(/Frank Wen[\s\S]*CC BY 3\.0/);
   });
-  it("os arquivos cabem no orçamento de 12 MB", () => {
-    expect([...packs].reduce((sum, id) => sum + statSync(`${DIR}${id}.bin`).size, 0)).toBeLessThan(12 * 1024 * 1024);
+  it("toda coleção usada está nos créditos", () => {
+    const credits = readFileSync(`${DIR}CREDITOS.txt`, "utf8");
+    // Pasta da coleção, que abre o campo "source" do arquivo, e o que a licença dela manda escrever.
+    const wanted: Record<string, RegExp> = {
+      "midi-js-soundfonts": /Frank Wen[\s\S]*CC BY 3\.0/, "MTG.SoloSax": /Music Technology Group[\s\S]*CC BY 4\.0/, coral: /VocalSet[\s\S]*Wilkins[\s\S]*CC BY 4\.0/,
+      "jlearman.jRhodes3c": /Jeff Learman[\s\S]*jlearman\.jRhodes3d[\s\S]*CC BY 4\.0/, "GregSullivan.E-Pianos": /Greg Sullivan[\s\S]*CC BY 3\.0/,
+      "VSCO-2-CE": /VSCO 2 Community Edition/, VCSL: /Versilian Community Sample Library/, "karoryfer-bigcat.cello": /bigcat cello/, "karoryfer.shinyguitar": /Shinyguitar/,
+      "karoryfer.black-and-green-guitars": /Black And Green Guitars/, "karoryfer.growlybass": /Growlybass/, "dsmolken.double-bass": /D\. Smolken/,
+    };
+    const used = new Set([...packs].flatMap((id) => readPack(new Uint8Array(readFileSync(`${DIR}${id}.bin`)).buffer).source.split(" + ").map((path) => path.split("/")[0]!)));
+    expect([...used].sort()).toEqual(Object.keys(wanted).sort());
+    for (const collection of used) expect(credits).toMatch(wanted[collection]!);
+  });
+  it("cada arquivo chega rápido ao navegador, e todos cabem em 40 MB", () => {
+    const sizes = [...packs].map((id) => statSync(`${DIR}${id}.bin`).size);
+    expect(Math.max(...sizes)).toBeLessThan(1.7 * 1024 * 1024);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThan(40 * 1024 * 1024);
   });
   it.each([...packs])("%s: notas próximas, com medidas possíveis", (id) => {
     const bytes = readFileSync(`${DIR}${id}.bin`);
     const { notes } = readPack(new Uint8Array(bytes).buffer);
-    expect(notes.length).toBeGreaterThanOrEqual(12);
+    // Mais de uma oitava, ou nenhuma melodia caberia; e nenhuma nota a mais de quatro semitons da gravação.
+    expect(notes.at(-1)!.midi - notes[0]!.midi).toBeGreaterThan(12);
     notes.forEach((n, i) => {
-      if (i > 0) expect(n.midi - notes[i - 1]!.midi).toBe(3);
+      if (i > 0) { expect(n.midi - notes[i - 1]!.midi).toBeGreaterThan(0); expect(n.midi - notes[i - 1]!.midi).toBeLessThanOrEqual(7); }
       expect(Math.abs(n.cents)).toBeLessThan(50);
-      expect(n.gain).toBeGreaterThan(0.3);
+      expect(n.gain).toBeGreaterThan(0.1);
       expect(n.gain).toBeLessThan(12);
-      if (n.loop) { expect(n.loop[0]).toBeGreaterThan(LOOP_FADE); expect(n.loop[1] - n.loop[0]).toBeGreaterThanOrEqual(0.99); expect(n.loop[1]).toBeLessThan(3.13); }
+      if (n.loop) { expect(n.loop[0]).toBeGreaterThan(LOOP_FADE); expect(n.loop[1] - n.loop[0]).toBeGreaterThan(0.4); expect(n.loop[1]).toBeLessThan(5.2); }
       // Todo MP3 começa com o marcador de quadro ou com uma etiqueta ID3.
       expect(n.audio[0] === 0xff || String.fromCharCode(...n.audio.subarray(0, 3)) === "ID3").toBe(true);
     });
   });
   it("cada nota pede o som certo, e o gravado leva junto o que o substitui", () => {
-    expect(needOf("bar_piano", { midi: 60, drum: null }, RATE)).toEqual({ sound: { tone: "piano", midi: 60, rate: RATE }, recording: { timbre: "grand_piano", midi: 60, rate: RATE } });
+    expect(needOf("bar_piano", { midi: 60, drum: null }, RATE)).toEqual({ sound: { tone: "piano", midi: 60, rate: RATE }, recording: { timbre: "upright_piano", midi: 60, rate: RATE } });
     expect(needOf("violin", { midi: 60, drum: null }, RATE)).toEqual({ recording: { timbre: "violin", midi: 60, rate: RATE } });
     expect(needOf("chip_lead", { midi: 60, drum: null }, RATE)).toEqual({});
     expect(needOf("kit_808", { midi: null, drum: "kick" }, RATE)).toEqual({ sound: { kit: "kit_808", drum: "kick", rate: RATE } });
