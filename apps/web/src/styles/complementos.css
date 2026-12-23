@@ -33,7 +33,8 @@ body { margin: 0; }
 .linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .agulha, .compassos:hover .agulha { scale: 1.35; }
 .linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .grade, .linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .grade button, .linha-do-tempo[data-arrastando="sim"] { cursor: ew-resize; }
 .linha-do-tempo[data-arrastando="sim"] { user-select: none; -webkit-user-select: none; }
-.sd .agulha:focus-visible { outline: 2px solid var(--tinta); outline-offset: 3px; }
+.sd .agulha:focus-visible { outline-offset: 3px; }
+.sd .agulha[data-ponteiro]:focus-visible { outline: none; }
 
 /* ---------- Conferência ---------- */
 .conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }

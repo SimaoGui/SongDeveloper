@@ -39,7 +39,9 @@ export function Ruler({ area }: { area: RefObject<HTMLElement | null> }) {
       now.moving = true;
       whole.setPointerCapture(now.id);
       mark("arrastando", true);
-      handle.current?.focus({ preventScroll: true });
+      // Depois de arrastar, as setas continuam o ajuste. O contorno do foco só aparece para quem usa o teclado.
+      handle.current!.dataset.ponteiro = "sim";
+      handle.current!.focus({ preventScroll: true });
     };
     const finish = (keep: boolean) => {
       if (!grab) return;
@@ -97,7 +99,9 @@ export function Ruler({ area }: { area: RefObject<HTMLElement | null> }) {
     };
   }, [area, beats, off]);
 
+  const byKeyboard = () => { delete handle.current!.dataset.ponteiro; };
   function press(event: KeyboardEvent): void {
+    byKeyboard();
     if (off || event.ctrlKey || event.metaKey || event.altKey) return;
     const beat = playheadBeat();
     const to: Record<string, number | undefined> = {
@@ -118,7 +122,7 @@ export function Ruler({ area }: { area: RefObject<HTMLElement | null> }) {
       <div
         className="agulha" ref={handle} role="slider" tabIndex={0} aria-disabled={off} title="Arraste para escolher de onde a música toca"
         aria-label="De onde a música toca" aria-valuemin={0} aria-valuemax={beats} aria-valuenow={Math.round(beat * 4) / 4} aria-valuetext={beatText(beat)}
-        onKeyDown={press}
+        onKeyDown={press} onBlur={byKeyboard}
       />
     </div>
   );
