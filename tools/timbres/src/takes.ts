@@ -76,7 +76,7 @@ const oneSide = (channels: Channels): Channels => {
 };
 
 /** Tira o ronco da sala, que fica abaixo da nota. */
-function highpass(x: Float32Array, hz: number): Channels[0] {
+export function highpass(x: Float32Array, hz: number): Channels[0] {
   const w = (2 * Math.PI * hz) / RATE, alpha = Math.sin(w) / Math.SQRT2, cos = Math.cos(w), a0 = 1 + alpha;
   const b0 = (1 + cos) / 2 / a0, b1 = -(1 + cos) / a0, a1 = (-2 * cos) / a0, a2 = (1 - alpha) / a0;
   const out = new Float32Array(x.length);

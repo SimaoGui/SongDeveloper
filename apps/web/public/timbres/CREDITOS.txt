@@ -1,6 +1,6 @@
 Gravações de instrumentos usadas nos timbres do SongDeveloper
 
-Cada timbre é um arquivo .bin com notas em MP3. O campo "source", no começo de cada arquivo,
+Cada timbre é um arquivo .bin com notas, ou batidas, em MP3. O campo "source", no começo de cada arquivo,
 diz de que coleção e pasta ele veio.
 
 
@@ -44,7 +44,7 @@ VSCO 2 Community Edition, da Versilian Studios, gravado por Sam Gossner e Simon 
 Versilian Community Sample Library, da Versilian Studios
   https://github.com/sgossner/VCSL
   Pianos de cauda e de armário, cravo, órgão de igreja, flauta doce, ocarina, saxofone tenor
-  suave e gaita.
+  suave, gaita e as palmas das baterias acústica e de rock.
 Karoryfer x bigcat cello, com Kamila Borowiak
   https://github.com/sfzinstruments/karoryfer-bigcat.cello
   Violoncelo.
@@ -54,13 +54,20 @@ Black And Green Guitars, Shinyguitar e Growlybass, da Karoryfer Lecolds
 Contrabaixo de D. Smolken
   https://github.com/sfzinstruments/dsmolken.double-bass
   Baixo acústico.
+Virtuosity Drums, tocada por Austin McMahon na Virtuosity Musical Instruments, em Boston
+  https://github.com/sfzinstruments/virtuosity_drums
+  Bateria acústica.
+Big Rusty Drums, da Karoryfer
+  https://github.com/sfzinstruments/karoryfer.big-rusty-drums
+  Bateria de rock.
 
 
 O QUE MUDOU
 
 Foi escolhida cerca de uma nota a cada três semitons. As que não vieram do FluidR3 foram cortadas
 no ataque, filtradas abaixo da nota e convertidas para MP3. Nos naipes, na guitarra de jazz e nos
-corais, várias gravações foram afinadas e somadas. As notas de cada timbre foram reunidas em um
+corais, várias gravações foram afinadas e somadas. Nas baterias, os microfones de cada batida
+foram somados, com um pouco de sala na de rock e os ataques mais altos abaixados. As notas de cada timbre foram reunidas em um
 arquivo, com medidas de afinação, volume e repetição. Ao tocar, o app corta o silêncio do começo,
 ajusta a afinação e o volume, e repete um trecho nas notas longas. O piano brilhante, o piano de
 bar e o coro do pad são variações feitas pelo app.

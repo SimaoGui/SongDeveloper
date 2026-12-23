@@ -7,7 +7,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findOnset, writePack, type Channels, type Pack } from "@songdev/web/pack";
+import type { KitId } from "@songdev/web/kits";
 import type { TimbreId } from "@songdev/core";
+import { buildKit, DRUM_SOURCES } from "./drums.ts";
 import { centsOff, findLoop, loudness } from "./measure.ts";
 import { REPOS, SOURCES, STEP, type Source } from "./sources.ts";
 import { decode, encode, fadeEnd, mix, openTake, RATE, scale, takesOf, thin } from "./takes.ts";
@@ -72,9 +74,13 @@ const [folder, ...only] = process.argv.slice(2);
 if (!folder) throw new Error("Diga onde estão as coleções: npm run timbres -- pasta [timbre ...]");
 mkdirSync(OUT, { recursive: true });
 let total = 0;
-for (const [id, source] of Object.entries(SOURCES) as [TimbreId, Source][]) {
+const all: [string, () => { pack: Pack; report: string }][] = [
+  ...(Object.entries(SOURCES) as [TimbreId, Source][]).map(([id, source]) => [id, () => build(resolve(folder), source)] as [string, () => ReturnType<typeof build>]),
+  ...(Object.entries(DRUM_SOURCES) as [KitId, NonNullable<(typeof DRUM_SOURCES)[KitId]>][]).map(([id, drums]) => [id, () => buildKit(resolve(folder), id, drums)] as [string, () => ReturnType<typeof build>]),
+];
+for (const [id, make] of all) {
   if (only.length > 0 && !only.includes(id)) continue;
-  const { pack, report } = build(resolve(folder), source);
+  const { pack, report } = make();
   const file = writePack(pack);
   writeFileSync(join(OUT, `${id}.bin`), file);
   total += file.length;

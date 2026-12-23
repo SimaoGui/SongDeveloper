@@ -6,7 +6,7 @@ As coleções ficam lado a lado em uma pasta fora do repositório, cada uma com 
 
 ```sh
 mkdir colecoes && cd colecoes
-for url in gleitz/midi-js-soundfonts sgossner/VSCO-2-CE sgossner/VCSL sfzinstruments/{MTG.SoloSax,jlearman.jRhodes3c,GregSullivan.E-Pianos,karoryfer-bigcat.cello,karoryfer.shinyguitar,karoryfer.black-and-green-guitars,karoryfer.growlybass,dsmolken.double-bass}; do
+for url in gleitz/midi-js-soundfonts sgossner/VSCO-2-CE sgossner/VCSL sfzinstruments/{MTG.SoloSax,jlearman.jRhodes3c,GregSullivan.E-Pianos,karoryfer-bigcat.cello,karoryfer.shinyguitar,karoryfer.black-and-green-guitars,karoryfer.growlybass,dsmolken.double-bass,virtuosity_drums,karoryfer.big-rusty-drums}; do
   git clone --depth 1 "https://github.com/$url"
 done
 ```
@@ -33,6 +33,10 @@ node tools/timbres/src/levels.cjs      # confere volume e afinação de cada tim
 - O nome do arquivo diz a nota, e `centsOff` mede o quanto ela está fora, para o app corrigir ao tocar.
 - Sopro, arco e voz ganham um trecho que se repete, escolhido onde a onda do fim se parece com a do começo. Som que decai fica inteiro, com o fim apagando.
 - Nos naipes (`together`), cada camada é levada até a mesma nota, posta no seu lugar no estéreo e somada.
+
+## As baterias
+
+`src/drums.ts` diz os microfones e as gravações de cada peça: três forças, com três gravações de cada uma. Os microfones são somados, os ataques que estourariam a mistura são abaixados, e cada batida ganha o volume da peça calculada que ela substitui. `npm run timbres -- colecoes rock_kit` refaz só esse arquivo.
 
 ## Licenças
 

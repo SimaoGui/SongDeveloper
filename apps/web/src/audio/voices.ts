@@ -1,6 +1,6 @@
 import { midiToHz, timbreOf, TIMBRES, type DrumId, type InstrumentId, type Part, type Song, type TimbreId } from "@songdev/core";
 import { Builder, loudness, type NoteOn, type Voice } from "./builder.ts";
-import { isKit, type KitId } from "./kits.ts";
+import { isKit, isRecordedKit, KIT_LEVEL, kitSlot, type KitId } from "./kits.ts";
 import { rateFor } from "./pack.ts";
 import { recordedNote } from "./recordings.ts";
 import {
@@ -198,26 +198,19 @@ const VOICES: Record<NoteTimbre, NoteVoice> = {
   synth_electric_bass: computed("bass_electric", 0.435, 0.045),
 };
 
-/** Peça por peça, para o bumbo, a caixa e os pratos guardarem a mesma proporção em todas as baterias. */
-const KIT_LEVEL: Record<KitId, Record<DrumId, number>> = {
-  classic_kit: { kick: 0.961, snare: 0.729, hihat_closed: 0.447, hihat_open: 0.312, clap: 0.653, tom: 0.663 },
-  kit_808: { kick: 0.718, snare: 0.946, hihat_closed: 1.02, hihat_open: 0.647, clap: 0.712, tom: 0.588 },
-  dance_kit: { kick: 0.84, snare: 0.412, hihat_closed: 0.512, hihat_open: 0.368, clap: 0.477, tom: 0.546 },
-  acoustic_kit: { kick: 1.4, snare: 0.76, hihat_closed: 0.427, hihat_open: 0.275, clap: 1.09, tom: 0.76 },
-  lofi_kit: { kick: 0.876, snare: 0.804, hihat_closed: 0.531, hihat_open: 0.387, clap: 1.06, tom: 0.727 },
-  rock_kit: { kick: 1.03, snare: 0.488, hihat_closed: 0.336, hihat_open: 0.232, clap: 0.794, tom: 0.644 },
-};
-
 export function playNote(ctx: BaseAudioContext, out: AudioNode, timbre: TimbreId, n: NoteOn): Voice | null {
   return isKit(timbre) ? null : VOICES[timbre].play(new Builder(ctx, out, n.time), n);
 }
 
-export function playDrum(ctx: BaseAudioContext, out: AudioNode, kit: TimbreId, drum: DrumId, time: number, velocity: number): Voice | null {
+export interface DrumOn { drum: DrumId; time: number; velocity: number; nth: number }
+export function playDrum(ctx: BaseAudioContext, out: AudioNode, kit: TimbreId, { drum, time, velocity, nth }: DrumOn): Voice | null {
   if (!isKit(kit)) return null;
   const b = new Builder(ctx, out, time);
   const source = ctx.createBufferSource();
-  source.buffer = soundBuffer({ kit, drum, rate: ctx.sampleRate });
-  const amp = b.gain(KIT_LEVEL[kit][drum] * loudness(velocity));
+  const found = isRecordedKit(kit) ? recordedNote(kit, kitSlot(drum, velocity, nth), ctx.sampleRate) : null;
+  source.buffer = found?.buffer ?? soundBuffer({ kit, drum, rate: ctx.sampleRate });
+  // O ganho da gravação já a deixa no volume do som calculado, e o nível do kit vale para os dois.
+  const amp = b.gain(KIT_LEVEL[kit][drum] * loudness(velocity) * (found?.recording.gain ?? 1));
   source.connect(amp).connect(b.gate);
   const end = time + source.buffer.duration;
   b.run(source, end);
@@ -226,8 +219,8 @@ export function playDrum(ctx: BaseAudioContext, out: AudioNode, kit: TimbreId, d
 
 /** O que precisa estar pronto antes de uma nota tocar: um som calculado, uma gravação, ou os dois. */
 export interface Need { sound?: Sound; recording?: { timbre: TimbreId; midi: number; rate: number } }
-export function needOf(timbre: TimbreId, { midi, drum }: { midi: number | null; drum: DrumId | null }, rate: number): Need {
-  if (isKit(timbre)) return drum ? { sound: { kit: timbre, drum, rate } } : {};
+export function needOf(timbre: TimbreId, { midi, drum, velocity = 1, nth = 0 }: { midi: number | null; drum: DrumId | null; velocity?: number; nth?: number }, rate: number): Need {
+  if (isKit(timbre)) return drum ? { sound: { kit: timbre, drum, rate }, ...(isRecordedKit(timbre) && { recording: { timbre, midi: kitSlot(drum, velocity, nth), rate } }) } : {};
   if (midi === null) return {};
   const { tone, pack } = VOICES[timbre];
   // No timbre gravado, o som calculado é o do sintetizador que o substitui.

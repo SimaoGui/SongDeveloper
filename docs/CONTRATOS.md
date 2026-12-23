@@ -31,6 +31,8 @@
 - Um timbre novo pede uma linha no catálogo, uma em `VOICES` (ou um kit em `kits.ts`) e, se for gravado, uma em `tools/timbres/src/sources.ts`, com crédito em `CREDITOS.txt`. Só entra gravação CC0 ou CC BY. O passo a passo está em `tools/timbres/README.md`.
 - `node tools/timbres/src/levels.cjs [timbres]` toca cada um no navegador, mede afinação e volume e diz por quanto multiplicar o `level` dele em `voices.ts`, para trocar de timbre não mudar a mistura.
 - Na gravação, `breath` abre o brilho com a força da nota, em sopros, arcos e vozes, e `vibrato` entra só nas notas longas, para as gravações que vieram sem ele.
+- As baterias acústica e de rock tocam gravações. `kitSlot`, em `kits.ts`, escolhe qual pela força da batida e pela vez dela no loop (`nth`), para a mesma gravação não se repetir. O som calculado do kit cobre a falta do arquivo e dá o volume que as gravações seguem.
+- Na mesa (`mixer.ts`), som mono e estéreo saem no mesmo volume. Um timbre medido direto por `levels.cjs` mantém a proporção dentro da música.
 - Quem pode fazer solo, naipe ou baixo quando o pedido não traz notas está em `apps/server/src/arrange.ts`. Instrumento novo precisa de uma escolha lá e das palavras em `offline.ts`.
 - A tela usa `useTimbre(part)`, que dá o atual, as opções e a troca, e `hearTimbre(partId, timbre)`, que toca uma prévia sem mudar a música.
 - O desenho da onda de cada timbre sai do som dele: `node tools/timbres/src/waves.cjs` escreve `apps/web/src/audio/timbre-waves.ts`.

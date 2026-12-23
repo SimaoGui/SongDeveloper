@@ -9,7 +9,11 @@ export interface Tempo { time: number; beat: number; bpm: number }
 export const beatAt = (t: Tempo, time: number): number => t.beat + ((time - t.time) * t.bpm) / 60;
 export const timeAt = (t: Tempo, beat: number): number => t.time + ((beat - t.beat) * 60) / t.bpm;
 
-export interface PartEvent { startBeat: number; beats: number; velocity: number; midi: number | null; drum: DrumId | null }
+export interface PartEvent {
+  startBeat: number; beats: number; velocity: number; midi: number | null; drum: DrumId | null;
+  /** Quantas batidas da mesma peça vieram antes no loop. */
+  nth: number;
+}
 export interface LoopContent { beats: number; lanes: ReadonlyMap<string, readonly PartEvent[]> }
 
 export interface ScheduledEvent extends PartEvent { partId: string; time: number; seconds: number }
@@ -19,10 +23,17 @@ export interface Batch { events: ScheduledEvent[]; clicks: Click[] }
 /** Onde o loop está. beat é negativo durante a contagem de entrada. */
 export interface Position { beat: number; loopBeats: number; pass: number }
 
-const partEvents = (part: Pick<Part, "notes" | "hits">): PartEvent[] => [
-  ...part.notes.map((n) => ({ startBeat: n.startBeat, beats: n.beats, velocity: n.velocity, midi: pitchToMidi(n.pitch), drum: null })),
-  ...part.hits.map((h) => ({ startBeat: h.startBeat, beats: 0.25, velocity: h.velocity, midi: null, drum: h.drum })),
-].sort((a, b) => a.startBeat - b.startBeat);
+function partEvents(part: Pick<Part, "notes" | "hits">): PartEvent[] {
+  const played = new Map<DrumId, number>();
+  return [
+    ...part.notes.map((n) => ({ startBeat: n.startBeat, beats: n.beats, velocity: n.velocity, midi: pitchToMidi(n.pitch), drum: null, nth: 0 })),
+    ...part.hits.toSorted((a, b) => a.startBeat - b.startBeat).map((h) => {
+      const nth = played.get(h.drum) ?? 0;
+      played.set(h.drum, nth + 1);
+      return { startBeat: h.startBeat, beats: 0.25, velocity: h.velocity, midi: null, drum: h.drum, nth };
+    }),
+  ].sort((a, b) => a.startBeat - b.startBeat);
+}
 
 export function loopContent(song: Song): LoopContent {
   const beats = loopBeats(song);

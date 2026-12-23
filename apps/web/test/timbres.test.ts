@@ -1,10 +1,11 @@
-import { emptySong, INSTRUMENTS, TIMBRE_IDS, TIMBRES, timbresOf } from "@songdev/core";
+import { DRUMS, emptySong, INSTRUMENTS, TIMBRE_IDS, TIMBRES, timbresOf } from "@songdev/core";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isKit, isRecordedKit, kitSlot, LAYERS, TAKES } from "../src/audio/kits.ts";
 import { findOnset, LOOP_FADE, nearest, prepareRecording, rateFor, readPack, writePack, type Channels } from "../src/audio/pack.ts";
 import { needOf, needsOf } from "../src/audio/voices.ts";
-import { note, part } from "./songs.ts";
+import { hit, note, part } from "./songs.ts";
 
 const RATE = 48_000;
 const wave = (seconds: number, f: (t: number) => number): Channels[0] => Float32Array.from({ length: Math.round(seconds * RATE) }, (_, i) => f(i / RATE));
@@ -87,7 +88,8 @@ describe("repetição das notas longas", () => {
 
 const DIR = fileURLToPath(new URL("../public/timbres/", import.meta.url));
 describe("timbres do app", () => {
-  const packs = new Set(TIMBRE_IDS.flatMap((id) => needOf(id, { midi: 60, drum: null }, RATE).recording?.timbre ?? []));
+  const packs = new Set(TIMBRE_IDS.flatMap((id) => needOf(id, isKit(id) ? { midi: null, drum: "kick" } : { midi: 60, drum: null }, RATE).recording?.timbre ?? []));
+  const melodic = [...packs].filter((id) => !isRecordedKit(id)), kits = [...packs].filter(isRecordedKit);
   it("todo instrumento tem pelo menos cinco timbres, menos o baixo sintetizado, com quatro", () => {
     for (const instrument of INSTRUMENTS) expect(timbresOf(instrument).length, instrument).toBeGreaterThanOrEqual(instrument === "bass_synth" ? 4 : 5);
   });
@@ -102,6 +104,7 @@ describe("timbres do app", () => {
       "jlearman.jRhodes3c": /Jeff Learman[\s\S]*jlearman\.jRhodes3d[\s\S]*CC BY 4\.0/, "GregSullivan.E-Pianos": /Greg Sullivan[\s\S]*CC BY 3\.0/,
       "VSCO-2-CE": /VSCO 2 Community Edition/, VCSL: /Versilian Community Sample Library/, "karoryfer-bigcat.cello": /bigcat cello/, "karoryfer.shinyguitar": /Shinyguitar/,
       "karoryfer.black-and-green-guitars": /Black And Green Guitars/, "karoryfer.growlybass": /Growlybass/, "dsmolken.double-bass": /D\. Smolken/,
+      virtuosity_drums: /Virtuosity Drums/, "karoryfer.big-rusty-drums": /Big Rusty Drums/,
     };
     const used = new Set([...packs].flatMap((id) => readPack(new Uint8Array(readFileSync(`${DIR}${id}.bin`)).buffer).source.split(" + ").map((path) => path.split("/")[0]!)));
     expect([...used].sort()).toEqual(Object.keys(wanted).sort());
@@ -112,7 +115,7 @@ describe("timbres do app", () => {
     expect(Math.max(...sizes)).toBeLessThan(1.7 * 1024 * 1024);
     expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThan(40 * 1024 * 1024);
   });
-  it.each([...packs])("%s: notas próximas, com medidas possíveis", (id) => {
+  it.each(melodic)("%s: notas próximas, com medidas possíveis", (id) => {
     const bytes = readFileSync(`${DIR}${id}.bin`);
     const { notes } = readPack(new Uint8Array(bytes).buffer);
     // Mais de uma oitava, ou nenhuma melodia caberia; e nenhuma nota a mais de quatro semitons da gravação.
@@ -126,6 +129,26 @@ describe("timbres do app", () => {
       // Todo MP3 começa com o marcador de quadro ou com uma etiqueta ID3.
       expect(n.audio[0] === 0xff || String.fromCharCode(...n.audio.subarray(0, 3)) === "ID3").toBe(true);
     });
+  });
+  it("há duas baterias gravadas, e cada uma tem todas as forças e vezes de todas as peças", () => {
+    expect(kits.sort()).toEqual(["acoustic_kit", "rock_kit"]);
+    for (const id of kits) {
+      const { notes } = readPack(new Uint8Array(readFileSync(`${DIR}${id}.bin`)).buffer);
+      expect(notes.map((n) => n.midi)).toEqual(Array.from({ length: DRUMS.length * LAYERS.length * TAKES }, (_, i) => i));
+      for (const n of notes) { expect(n.gain).toBeGreaterThan(0.1); expect(n.gain).toBeLessThan(12); expect(n.loop).toBeNull(); expect(n.cents).toBe(0); }
+    }
+  });
+  it("a força escolhe a gravação da batida, e as repetidas se revezam", () => {
+    const at = (velocity: number, nth = 0) => kitSlot("snare", velocity, nth);
+    expect([0, 0.3, 0.59].map((v) => at(v))).toEqual([9, 9, 9]);
+    expect([0.6, 0.83].map((v) => at(v))).toEqual([12, 12]);
+    expect([0.84, 1].map((v) => at(v))).toEqual([15, 15]);
+    expect([0, 1, 2, 3].map((nth) => at(1, nth))).toEqual([15, 16, 17, 15]);
+    // Nenhuma batida cai no lugar de outra.
+    const all = DRUMS.flatMap((drum) => LAYERS.flatMap((from) => [0, 1, 2].map((nth) => kitSlot(drum, from, nth))));
+    expect(new Set(all).size).toBe(all.length);
+    const beat = { ...emptySong(), parts: [part("drum_kit", { timbre: "rock_kit", hits: [hit("kick", 2, 0.9), hit("kick", 0, 0.9), hit("snare", 1, 0.5)] })] };
+    expect(needsOf(beat.parts, beat, RATE).map((need) => [need.recording?.midi, need.sound && "kit" in need.sound && need.sound.drum])).toEqual([[6, "kick"], [9, "snare"], [7, "kick"]]);
   });
   it("cada nota pede o som certo, e o gravado leva junto o que o substitui", () => {
     expect(needOf("bar_piano", { midi: 60, drum: null }, RATE)).toEqual({ sound: { tone: "piano", midi: 60, rate: RATE }, recording: { timbre: "upright_piano", midi: 60, rate: RATE } });

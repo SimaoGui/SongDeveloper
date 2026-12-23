@@ -16,6 +16,8 @@ export const REPOS = {
   gretsch: { folder: "karoryfer.black-and-green-guitars", url: "https://github.com/sfzinstruments/karoryfer.black-and-green-guitars" },
   jazzbass: { folder: "karoryfer.growlybass", url: "https://github.com/sfzinstruments/karoryfer.growlybass" },
   upright: { folder: "dsmolken.double-bass", url: "https://github.com/sfzinstruments/dsmolken.double-bass" },
+  jazzdrums: { folder: "virtuosity_drums", url: "https://github.com/sfzinstruments/virtuosity_drums" },
+  bigdrums: { folder: "karoryfer.big-rusty-drums", url: "https://github.com/sfzinstruments/karoryfer.big-rusty-drums" },
   coral: { folder: "coral", url: "https://huggingface.co/datasets/DynamicSuperb/VocalSet" },
 } as const;
 export type Repo = keyof typeof REPOS;
