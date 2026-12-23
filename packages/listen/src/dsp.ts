@@ -16,34 +16,67 @@ export function finiteSamples(samples: Float32Array): Float32Array {
   return samples.every(Number.isFinite) ? samples : samples.map((v) => (Number.isFinite(v) ? v : 0));
 }
 
-/** Filtro de segunda ordem (Butterworth). */
-export function biquad(input: Float32Array, sampleRate: number, type: "low" | "high", cutoffHz: number): Float32Array {
-  const w = (2 * Math.PI * Math.min(cutoffHz, sampleRate * 0.45)) / sampleRate;
-  const cos = Math.cos(w);
-  const alpha = Math.sin(w) / Math.SQRT2;
-  const edge = (type === "low" ? 1 - cos : 1 + cos) / 2;
-  return filter(input, [edge, type === "low" ? 2 * edge : -2 * edge, edge], [1 + alpha, -2 * cos, 1 - alpha]);
+/** Filtro de segunda ordem. Aceita o som aos pedaços: o resultado é o mesmo de filtrar tudo de uma vez. */
+export class Filter {
+  readonly #b: readonly [number, number, number];
+  readonly #a: readonly [number, number];
+  #x1 = 0; #x2 = 0; #y1 = 0; #y2 = 0;
+
+  constructor(b: readonly [number, number, number], a: readonly [number, number, number]) {
+    this.#b = [b[0] / a[0], b[1] / a[0], b[2] / a[0]];
+    this.#a = [a[1] / a[0], a[2] / a[0]];
+  }
+
+  /** Butterworth: deixa passar o que está acima ("high") ou abaixo ("low") do corte. */
+  static pass(type: "low" | "high", sampleRate: number, cutoffHz: number): Filter {
+    const w = (2 * Math.PI * Math.min(cutoffHz, sampleRate * 0.45)) / sampleRate;
+    const cos = Math.cos(w);
+    const alpha = Math.sin(w) / Math.SQRT2;
+    const edge = (type === "low" ? 1 - cos : 1 + cos) / 2;
+    return new Filter([edge, type === "low" ? 2 * edge : -2 * edge, edge], [1 + alpha, -2 * cos, 1 - alpha]);
+  }
+
+  run(input: Float32Array): Float32Array {
+    const [b0, b1, b2] = this.#b, [a1, a2] = this.#a;
+    const output = new Float32Array(input.length);
+    let x1 = this.#x1, x2 = this.#x2, y1 = this.#y1, y2 = this.#y2;
+    for (let i = 0; i < input.length; i++) {
+      const x = input[i]!;
+      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x;
+      y2 = y1; y1 = y;
+      output[i] = y;
+    }
+    this.#x1 = x1; this.#x2 = x2; this.#y1 = y1; this.#y2 = y2;
+    return output;
+  }
 }
+
+export const biquad = (input: Float32Array, sampleRate: number, type: "low" | "high", cutoffHz: number): Float32Array => Filter.pass(type, sampleRate, cutoffHz).run(input);
 
 /** Tira uma faixa estreita em torno de hz e deixa o resto passar. */
 export function notch(input: Float32Array, sampleRate: number, hz: number, widthHz: number): Float32Array {
   const cos = Math.cos((2 * Math.PI * hz) / sampleRate);
   const alpha = Math.tan((Math.PI * widthHz) / sampleRate);
-  return filter(input, [1, -2 * cos, 1], [1 + alpha, -2 * cos, 1 - alpha]);
+  return new Filter([1, -2 * cos, 1], [1 + alpha, -2 * cos, 1 - alpha]).run(input);
 }
 
-function filter(input: Float32Array, b: [number, number, number], a: [number, number, number]): Float32Array {
-  const b0 = b[0] / a[0], b1 = b[1] / a[0], b2 = b[2] / a[0], a1 = a[1] / a[0], a2 = a[2] / a[0];
-  const output = new Float32Array(input.length);
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  for (let i = 0; i < input.length; i++) {
-    const x = input[i]!;
-    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1; x1 = x;
-    y2 = y1; y1 = y;
-    output[i] = y;
+/** Números que ainda estão chegando, guardados em sequência. */
+export class Growing {
+  #data = new Float32Array(1 << 16);
+  #length = 0;
+  push(added: Float32Array): void {
+    if (this.#length + added.length > this.#data.length) {
+      const larger = new Float32Array(Math.max(this.#data.length * 2, this.#length + added.length));
+      larger.set(this.#data.subarray(0, this.#length));
+      this.#data = larger;
+    }
+    this.#data.set(added, this.#length);
+    this.#length += added.length;
   }
-  return output;
+  get length(): number { return this.#length; }
+  /** O que chegou até agora. Vale até o próximo `push`. */
+  get all(): Float32Array { return this.#data.subarray(0, this.#length); }
 }
 
 /** RMS em janelas centradas em k * hop (em amostras; hop pode ser fracionário). */

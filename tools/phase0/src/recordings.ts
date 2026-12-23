@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { decodeWav, detectHits, detectNotes, onlySung, openRnnoise, removeNoise, trainDrumProfile, type DrumProfile, type Recording } from "@songdev/listen";
+import { decodeWav, detectHits, Ear, openRnnoise, trainDrumProfile, type DrumProfile, type Recording } from "@songdev/listen";
 import { SAMPLES, type Sample } from "./manifest.ts";
 import { scoreHits, scoreNotes, type BeatSample, type HeardHit, type HeardNote, type HitScore, type MelodySample, type NoteScore } from "./score.ts";
 
@@ -41,7 +41,7 @@ export async function evaluateMelodies(dir: string): Promise<MelodyResult[]> {
   return samplesOf("melodia").map((sample) => {
     const recording = readRecording(dir, sample.id);
     if (!recording) return { sample, result: null };
-    const { value: heard, ms: detectMs } = timed(() => { const clean = removeNoise(rnnoise, recording); return onlySung(detectNotes(clean.recording), clean.voice); });
+    const { value: heard, ms: detectMs } = timed(() => new Ear(recording.sampleRate, rnnoise).finish(recording.samples).notes);
     return { sample, result: { heard, score: scoreNotes(sample, heard), detectMs } };
   });
 }

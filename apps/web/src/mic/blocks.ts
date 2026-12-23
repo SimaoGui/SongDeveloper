@@ -20,6 +20,21 @@ export function assemble(blocks: readonly Block[], from: number, to: number, sam
   return { samples, sampleRate };
 }
 
+/** O mesmo que `assemble`, enquanto a gravação acontece: o que vem a partir de `from`, em sequência e sem buracos. */
+export class Sequence {
+  #next: number;
+  constructor(from: number) { this.#next = Math.round(from); }
+  /** O som novo que este pedaço traz, ou null se ele é todo anterior ao começo. */
+  add({ frame, samples }: Block): Float32Array<ArrayBuffer> | null {
+    const skip = Math.max(0, this.#next - frame), hole = Math.max(0, frame - this.#next);
+    if (skip >= samples.length) return null;
+    const added = new Float32Array(hole + samples.length - skip);
+    added.set(samples.subarray(skip), hole);
+    this.#next = frame + samples.length;
+    return added;
+  }
+}
+
 /** Janela móvel com as amostras mais recentes, para medir a altura ao vivo. */
 export class SlidingWindow {
   readonly #data: Float32Array;

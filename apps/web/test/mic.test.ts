@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assemble, SlidingWindow } from "../src/mic/blocks.ts";
+import { assemble, Sequence, SlidingWindow } from "../src/mic/blocks.ts";
 import { MicError, toMicError } from "../src/mic/errors.ts";
 import { LiveCleaner, rawBlock } from "../src/mic/noise.ts";
 import { formatHz, noteParts, readPitch } from "../src/mic/pitch-text.ts";
@@ -16,6 +16,13 @@ describe("gravação", () => {
   it("um pedaço perdido vira silêncio, sem deslocar o resto", () => {
     const { samples } = assemble([ramp(100, 50), ramp(200, 50)], 90, 250, 48_000);
     expect([samples[9], samples[10], samples[60], samples[109], samples[110]]).toEqual([0, 100, 0, 0, 200]);
+  });
+  it("aos pedaços sai a mesma gravação, com os buracos no lugar", () => {
+    const blocks = [ramp(100, 50), ramp(150, 50), ramp(260, 50), ramp(310, 50)];
+    for (const from of [90, 120.4, 155, 205]) {
+      const sequence = new Sequence(from);
+      expect(blocks.flatMap((block) => [...(sequence.add(block) ?? [])])).toEqual([...assemble(blocks, from, 360, 48_000).samples]);
+    }
   });
   it("a janela ao vivo guarda só o mais recente", () => {
     const window = new SlidingWindow(4);

@@ -1,7 +1,7 @@
 import { hasKey, INSTRUMENT_LABELS, loopBeats, midiToPitch, phraseBars, pitchToMidi, repeatPhrase, sungNotes, type InstrumentId, type Part, type Song } from "@songdev/core";
 import type { Recording } from "@songdev/listen";
 import { fitToLoop, pastLoop, suggestKey, type Fit, type Help, type Placing, type SingMode } from "../mic/analyse.ts";
-import { Cancelled, listener } from "../mic/listener.ts";
+import { Cancelled, listener, type Following } from "../mic/listener.ts";
 import { currentEngine } from "./audio.ts";
 import { useSettings } from "./settings.ts";
 import { command, pause, placeCapture, showNotice, useStudio } from "./studio.ts";
@@ -14,13 +14,16 @@ const PREVIEW_ID = "previa-do-canto";
 
 const NOT_HEARD = "Não consegui transformar esse canto em notas. Cante de novo ou escreva o que você quer.";
 
-/** Transforma a gravação em notas. Sem tom definido, vale o que o canto sugere. Devolve null, com aviso, se o detector falhar. */
-export async function measure(recording: Recording, mode: SingMode, placing: Placing): Promise<SungTake | null> {
+/**
+ * Transforma a gravação em notas. Sem tom definido, vale o que o canto sugere. Devolve null, com aviso, se o detector falhar.
+ * `following` já ouviu o começo da gravação enquanto a pessoa cantava.
+ */
+export async function measure(recording: Recording, mode: SingMode, placing: Placing, { following = null, join = true }: { following?: Following | null; join?: boolean } = {}): Promise<SungTake | null> {
   try {
     const { song } = useStudio.getState();
     const { drumProfile, strength, help, denoise } = useSettings.getState();
     const known = hasKey(song) ? song.key : null;
-    const heard = await listener.hear(recording, mode, placing, known, drumProfile ?? undefined, denoise);
+    const heard = await listener.hear({ recording, mode, placing, key: known, profile: drumProfile ?? undefined, denoise, join }, following);
     const fit: Fit = { ...placing, strength, help, version: 0, key: known ?? suggestKey(heard, placing, sungNotes(song)), fromFirst: false };
     return { recording, heard, fit, edits: new Map(), playAs: mode === "batida" ? "drum_kit" : "electric_piano", listenTo: "notas", after: useStudio.getState().log.at(-1)?.id ?? 0, ...fitToLoop(heard, fit) };
   } catch (error) {
@@ -109,19 +112,24 @@ export function setStrength(strength: number): void {
 export const startOnOne = (fromFirst: boolean): void => refit({ fromFirst });
 export const playAs = (instrument: InstrumentId): void => change({ playAs: instrument });
 
-/** Ouve a mesma gravação como melodia ou como batida. */
-export async function remeasure(mode: SingMode): Promise<void> {
+/** Ouve a mesma gravação de outro jeito. */
+async function hearAgain(mode: SingMode, join?: boolean): Promise<void> {
   const { take, step } = get();
-  if (!take || step !== "idle" || take.heard.mode === mode) return;
+  if (!take || step !== "idle") return;
   const mine = nextTurn();
   stopVoice();
   set({ step: "analysing", picked: null });
-  const measured = await measure(take.recording, mode, take.fit);
+  const measured = await measure(take.recording, mode, take.fit, join === undefined ? {} : { join });
   if (!isTurn(mine)) return;
   if (measured) useSettings.setState({ singMode: mode });
-  set({ step: "idle", take: measured ?? take });
+  const sameKind = mode === take.heard.mode;
+  set({ step: "idle", take: measured ? { ...measured, ...(sameKind ? { playAs: take.playAs, after: take.after } : {}) } : take });
   hearTake();
 }
+/** Como melodia ou como batida. */
+export async function remeasure(mode: SingMode): Promise<void> { if (get().take?.heard.mode !== mode) await hearAgain(mode); }
+/** Com as voltas repetidas juntas em uma frase, ou só com a primeira. */
+export const joinRepeats = (join: boolean): Promise<void> => hearAgain("melodia", join);
 
 /** Coloca o canto na música com o instrumento escolhido. Não precisa do Helium: o botão já diz tudo. */
 export async function placeTake(): Promise<void> {

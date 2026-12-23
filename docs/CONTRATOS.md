@@ -33,19 +33,41 @@
 
 ## Do canto às notas
 
-1. `pitch.ts` e `notes.ts` ouvem a gravação e devolvem o que saiu da boca: `DetectedNote`, com altura em semitons quebrados, começo, duração e volume. Nada é arredondado aqui.
-2. `melody/understand.ts` procura a melodia que a pessoa quis cantar. Altura e ritmo são decididos juntos, por busca em feixe: cada explicação paga pelo quanto o canto se afasta dela e pelo quanto ela é incomum como melodia. Devolve até três leituras diferentes.
-3. `apps/web/src/mic/analyse.ts` (`fitToLoop`) encaixa uma leitura no loop, conforme a ajuda escolhida: "Como cantei" só arredonda, "Leve" conserta as que passaram perto, "Inteligente" usa a leitura inteira. Mudar a ajuda, a versão ou o encaixe não ouve a gravação de novo.
-4. As correções à mão (`take.edits`) valem por cima de tudo isso e guardam o Hz cantado.
+1. `ear.ts` ouve a gravação, com `noise.ts`, `pitch.ts` e `notes.ts`, e devolve o que saiu da boca: `DetectedNote`, com altura em semitons quebrados, começo, duração e volume. Nada é arredondado aqui.
+2. `melody/laps.ts` procura a frase repetida a cada volta do loop e junta as voltas em uma só.
+3. `melody/understand.ts` procura a melodia que a pessoa quis cantar. Altura e ritmo são decididos juntos, por busca em feixe: cada explicação paga pelo quanto o canto se afasta dela e pelo quanto ela é incomum como melodia. Devolve até três leituras diferentes.
+4. `apps/web/src/mic/analyse.ts` (`fitToLoop`) encaixa uma leitura no loop, conforme a ajuda escolhida: "Como cantei" só arredonda, "Leve" conserta as que passaram perto, "Inteligente" usa a leitura inteira. Mudar a ajuda, a versão ou o encaixe não ouve a gravação de novo.
+5. As correções à mão (`take.edits`) valem por cima de tudo isso e guardam o Hz cantado.
 
 - O tom da música, quando existe, entra na busca. Sem tom, vale a transposição mais perto da voz, e o primeiro canto que tiver três notas diferentes define o tom, somado ao que já foi cantado antes.
 - O tom que a tela mostrou vai com o canto (`capture.key`) e é o que a música guarda. `keySung` marca que ele veio do canto: apagada a última parte com notas, ele deixa de valer. O tom escolhido pela pessoa fica.
 - `part.voice` é a linha da voz, em batidas e semitons, só para desenhar. É opcional, não se repete com a frase e some quando a parte é transposta.
-- A leitura ao vivo (`mic/live.ts`) é só um retorno na hora. Ao terminar, a gravação inteira é ouvida de novo.
+- A leitura ao vivo (`mic/live.ts`) é só um retorno na hora. As notas vêm do `Ear`.
+
+### Ouvir enquanto a pessoa canta
+
+- `Ear` recebe a gravação em pedaços: `push` limpa o ruído e mede a altura do que já chegou, e `finish` faz só o que precisa da gravação inteira. O resultado é igual ao de ouvir tudo de uma vez, qualquer que seja o tamanho dos pedaços. Há um teste para isso.
+- No navegador, `Following` (`mic/listener.ts`) manda os pedaços para o Worker durante o canto. Se algo falhar no caminho, a gravação inteira é ouvida no fim, como antes.
+- Por minuto de canto, a espera depois do Pronto caiu de 3,9 s para 1,4 s no computador de teste.
+
+### A frase cantada mais de uma vez
+
+- As voltas são comparadas nota a nota, aceitando outra afinação, outro andamento e notas que faltam. A repetição tem que seguir o loop: a frase dura uma volta, duas ou quatro. Quem para no meio da última volta não perde o resto da frase.
+- A nota i da frase junta é a nota i da primeira volta, corrigida pela média das outras. Por isso a linha da voz desenhada é a da primeira.
+- `Heard.laps` diz quantas vezes a pessoa cantou. A tela mostra isso e deixa ficar só com a primeira.
+- Medida em 200 frases que a mesma pessoa gravou duas vezes, nenhuma delas usada no ajuste. Notas com altura e tempo certos, contando também os casos em que o app não percebe a repetição:
+
+| Quem canta | Só a primeira volta | Duas voltas juntas | Repetições percebidas |
+|---|---|---|---|
+| Como nas gravações | 79% | 82% | 98% |
+| Com erros de amador somados | 54% | 62% | 82% |
+| Com erros grandes somados | 30% | 37% | 55% |
+
+- O que ele erra: juntou 2% das frases de músicas diferentes, e de 4% a 6% das frases vizinhas que não são iguais na partitura. Algumas dessas são quase a mesma melodia.
 
 ### Ruído do microfone
 
-- `packages/listen/src/noise.ts` usa o [RNNoise](https://github.com/xiph/rnnoise) (licença BSD), compilado para WebAssembly no pacote [simple-rnnoise-wasm](https://github.com/JSmith01/simple-rnnoise-wasm) (MIT). `removeNoise` limpa a gravação inteira, `NoiseFilter` limpa ao vivo, e `onlySung` tira as notas que o ruído ainda inventou. O som limpo sai sempre em 48 kHz e no tempo certo, qualquer que seja a taxa do microfone.
+- `packages/listen/src/noise.ts` usa o [RNNoise](https://github.com/xiph/rnnoise) (licença BSD), compilado para WebAssembly no pacote [simple-rnnoise-wasm](https://github.com/JSmith01/simple-rnnoise-wasm) (MIT). `NoiseFilter` limpa o som em pedaços, e `onlySung` tira as notas que o ruído ainda inventou. O som limpo sai sempre em 48 kHz e no tempo certo, qualquer que seja a taxa do microfone.
 - Só o canto passa por ele. Na batida com a boca, "ts" e "pá" são ruído e sumiriam. A fala vai para o Gemini como foi gravada: um [estudo com quatro modelos de fala](https://arxiv.org/abs/2512.17562), entre eles um Gemini, mediu mais erros depois de tirar o ruído. A medida do atraso e as gravações de teste também guardam o som original.
 - Se o supressor não abrir, o app segue sem ele. A pessoa pode desligá-lo em Ajustes, por exemplo para tocar um instrumento no microfone.
 - Escolhido por medição entre RNNoise (dois modelos), DeepFilterNet3 e GTCRN: foi o único que manteve todas as notas do canto limpo. O modelo grande do RNNoise 0.2 e o DeepFilterNet3 apagam parte do canto.
@@ -79,4 +101,4 @@
 - Preto é a música, laranja é a voz. Nenhuma outra cor.
 - `state/view.ts` diz o que ocupa o palco: sempre uma coisa só. `state/panel.ts` cuida do painel ao lado, um por vez.
 - Um botão que pode ficar indisponível usa `ui/Button.tsx`, para o foco não se perder.
-- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `timbres`, `canto`, `ruido`, `correcao` ou `gravacoes`) roda só aquela parte.
+- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `timbres`, `canto`, `ruido`, `voltas`, `correcao` ou `gravacoes`) roda só aquela parte.

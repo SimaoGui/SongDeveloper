@@ -1,6 +1,6 @@
 import { hzToMidi } from "@songdev/core";
 import { PitchDetector } from "pitchy";
-import { biquad, clamp, finiteSamples, quantile } from "./dsp.ts";
+import { biquad, clamp, Filter, finiteSamples, Growing, quantile } from "./dsp.ts";
 import { removeMainsHum } from "./hum.ts";
 import type { PitchFrame, Recording } from "./types.ts";
 
@@ -129,38 +129,80 @@ function frameRms(frame: Float32Array): number {
   return Math.sqrt(sum / frame.length);
 }
 
-export function trackPitch(rec: Recording): PitchFrame[] {
-  const { samples, sampleRate } = rec;
+export function trackPitch({ samples, sampleRate }: Recording): PitchFrame[] {
   if (samples.length === 0 || !(sampleRate > 0)) return [];
-  const band = biquad(biquad(finiteSamples(samples), sampleRate, "high", HIGHPASS_HZ), sampleRate, "low", LOWPASS_HZ);
-  const clean = removeMainsHum(band, sampleRate);
-  const count = Math.floor(samples.length / sampleRate / HOP_SEC) + 1;
-  const frame = new Float32Array(LIVE_FRAME_SIZE);
-  const load = (k: number): void => {
-    const start = Math.round(k * HOP_SEC * sampleRate) - LIVE_FRAME_SIZE / 2;
-    for (let i = 0; i < LIVE_FRAME_SIZE; i++) frame[i] = clean[start + i] ?? 0;
-  };
-  const levels = new Float64Array(count);
-  for (let k = 0; k < count; k++) { load(k); levels[k] = frameRms(frame); }
-  const loud = quantile(levels, 0.98);
-  const background = quantile(levels, 0.05);
-  const noVoice = loud < MIN_VOICE_RMS || (loud < SOFT_VOICE_RMS && loud < background * SOFT_VOICE_CONTRAST);
-  const quietest = noVoice ? Infinity : Math.max(MIN_RMS, loud * LOUD_GATE);
-  const candidates = Array.from(levels, (rms, k) => {
-    if (rms < quietest) return [];
-    load(k);
-    return candidatesOf(frame, sampleRate);
-  });
-  const chosen = choosePath(candidates);
-  const unpitched = quantile(levels.filter((_, k) => candidates[k]!.length > 0 && (chosen[k]?.clarity ?? 0) < NOISE_CLARITY), 0.25);
-  // O zumbido tem altura e não conta como ruído acima; o volume dos instantes mais quietos o inclui.
-  const noise = Math.max(unpitched, background);
-  const gate = Math.max(quietest, Math.min(noise * NOISE_MARGIN, loud * NOISE_GATE_LIMIT));
-  const voiced = linkVoiced(Array.from(levels, (rms, k) => (rms >= gate ? (chosen[k]?.clarity ?? 0) : 0)));
-  return Array.from(levels, (rms, k) => {
-    const pick = chosen[k];
-    return { timeSec: k * HOP_SEC, hz: pick && voiced[k] ? pick.hz : null, clarity: pick?.clarity ?? 0, rms };
-  });
+  const tracker = new PitchTracker(sampleRate);
+  tracker.add(samples);
+  return tracker.finish();
+}
+
+/** Mede a altura de uma gravação que ainda está chegando. O resultado é o mesmo de medir tudo no fim. */
+export class PitchTracker {
+  readonly #filters: Filter[];
+  readonly #sound = new Growing();
+  readonly #frame = new Float32Array(LIVE_FRAME_SIZE);
+  #levels: number[] = [];
+  /** Vazio onde o quadro pareceu fraco demais para valer a conta. */
+  #candidates: (Candidate[] | undefined)[] = [];
+  #loudest = 0;
+
+  constructor(readonly sampleRate: number) {
+    this.#filters = [Filter.pass("high", sampleRate, HIGHPASS_HZ), Filter.pass("low", sampleRate, LOWPASS_HZ)];
+  }
+
+  add(samples: Float32Array): void {
+    this.#sound.push(this.#filters.reduce((sound, filter) => filter.run(sound), finiteSamples(samples)));
+  }
+
+  /** Adianta a parte demorada nos quadros que já têm todo o som de que precisam. */
+  advance(): void {
+    const sound = this.#sound.all;
+    for (let k = this.#levels.length; this.#startOf(k) + LIVE_FRAME_SIZE <= sound.length; k++) {
+      this.#load(sound, k);
+      const rms = (this.#levels[k] = frameRms(this.#frame));
+      this.#loudest = Math.max(this.#loudest, rms);
+      if (rms >= Math.max(MIN_RMS, this.#loudest * LOUD_GATE)) this.#candidates[k] = candidatesOf(this.#frame, this.sampleRate);
+    }
+  }
+
+  finish(): PitchFrame[] {
+    const { sampleRate } = this, band = this.#sound.all;
+    if (band.length === 0) return [];
+    const clean = removeMainsHum(band, sampleRate);
+    // Com zumbido, o som mudou inteiro e o que foi adiantado não vale.
+    if (clean !== band) { this.#levels = []; this.#candidates = []; }
+    const count = Math.floor(band.length / sampleRate / HOP_SEC) + 1;
+    for (let k = this.#levels.length; k < count; k++) { this.#load(clean, k); this.#levels[k] = frameRms(this.#frame); }
+    const levels = Float64Array.from(this.#levels);
+    const loud = quantile(levels, 0.98);
+    const background = quantile(levels, 0.05);
+    const noVoice = loud < MIN_VOICE_RMS || (loud < SOFT_VOICE_RMS && loud < background * SOFT_VOICE_CONTRAST);
+    const quietest = noVoice ? Infinity : Math.max(MIN_RMS, loud * LOUD_GATE);
+    const candidates = Array.from(levels, (rms, k) => {
+      if (rms < quietest) return [];
+      const ready = this.#candidates[k];
+      if (ready) return ready;
+      this.#load(clean, k);
+      return candidatesOf(this.#frame, sampleRate);
+    });
+    const chosen = choosePath(candidates);
+    const unpitched = quantile(levels.filter((_, k) => candidates[k]!.length > 0 && (chosen[k]?.clarity ?? 0) < NOISE_CLARITY), 0.25);
+    // O zumbido tem altura e não conta como ruído acima; o volume dos instantes mais quietos o inclui.
+    const noise = Math.max(unpitched, background);
+    const gate = Math.max(quietest, Math.min(noise * NOISE_MARGIN, loud * NOISE_GATE_LIMIT));
+    const voiced = linkVoiced(Array.from(levels, (rms, k) => (rms >= gate ? (chosen[k]?.clarity ?? 0) : 0)));
+    return Array.from(levels, (rms, k) => {
+      const pick = chosen[k];
+      return { timeSec: k * HOP_SEC, hz: pick && voiced[k] ? pick.hz : null, clarity: pick?.clarity ?? 0, rms };
+    });
+  }
+
+  /** Primeira amostra do quadro k, que fica centrado no instante dele. */
+  #startOf(k: number): number { return Math.round(k * HOP_SEC * this.sampleRate) - LIVE_FRAME_SIZE / 2; }
+  #load(sound: Float32Array, k: number): void {
+    const start = this.#startOf(k);
+    for (let i = 0; i < LIVE_FRAME_SIZE; i++) this.#frame[i] = sound[start + i] ?? 0;
+  }
 }
 
 /** Trechos com clareza razoável que contêm pelo menos um quadro bem claro. */

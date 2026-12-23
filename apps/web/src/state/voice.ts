@@ -1,10 +1,10 @@
 import { isAudible, loopBeats, secondsToBeats, type Song } from "@songdev/core";
 import { LIVE_FRAME_SIZE, livePitch, type Rnnoise } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
-import { SlidingWindow } from "../mic/blocks.ts";
+import { Sequence, SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
 import { liveBeat } from "../mic/live.ts";
-import { listener } from "../mic/listener.ts";
+import { listener, type Following } from "../mic/listener.ts";
 import type { Microphone, Take } from "../mic/microphone.ts";
 import { LiveCleaner, loadRnnoise, rawBlock } from "../mic/noise.ts";
 import { rms, speechAudio } from "../mic/speech.ts";
@@ -22,6 +22,7 @@ const get = useVoice.getState;
 const COUNT_IN_BEATS = 4;
 /** Guarda um pouco antes do tempo 0, porque muita gente entra adiantada. */
 const EARLY_SECONDS = 0.15;
+const SAME_START_SECONDS = 0.1;
 const TAP_MS = 350;
 const MAX_SECONDS = 60;
 
@@ -98,7 +99,12 @@ export async function finishTalking(): Promise<void> {
 
 // ---------- Cantar ----------
 
-interface Singing { mic: Microphone; take: Take; wasPlaying: boolean; startedAt: number; stopListening: () => void; limit: ReturnType<typeof setTimeout> }
+interface Singing {
+  mic: Microphone; take: Take; wasPlaying: boolean; startedAt: number; limit: ReturnType<typeof setTimeout>;
+  /** O Worker ouvindo a gravação que começa em `from`, no relógio do AudioContext. */
+  ahead: { following: Following; from: number } | null;
+  stopListening: () => void;
+}
 let singing: Singing | null = null;
 /** A música foi ligada pelo próprio Cantar, só para dar o tempo. */
 let startedMusic = false;
@@ -125,12 +131,28 @@ export async function startSinging(): Promise<void> {
     startedMusic = !wasPlaying;
     if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS });
     if (!isTurn(turn)) return;
+    const startedAt = mic.ctx.currentTime, zero = engine.timeOf(0);
+    const ahead = singMode === "melodia" && zero !== null ? hearAhead(mic, recordingStart(wasPlaying, startedAt, zero, voiceDelay(engine, mic)), denoise) : null;
+    const stopFollowing = followVoice(mic, rnnoise);
     singing = {
-      mic, wasPlaying, take: mic.record(), startedAt: mic.ctx.currentTime, stopListening: followVoice(mic, rnnoise),
+      mic, wasPlaying, take: mic.record(), startedAt, ahead, stopListening: () => { stopFollowing(); ahead?.stop(); },
       limit: setTimeout(() => void finishSinging(), MAX_SECONDS * 1000),
     };
     set({ step: wasPlaying ? "singing" : "counting" });
   } catch (error) { if (isTurn(turn)) fail(error); }
+}
+
+/** Onde a gravação começa: no botão, com a música já tocando, ou um pouco antes do tempo 0, depois da contagem. */
+const recordingStart = (wasPlaying: boolean, startedAt: number, zero: number, delay: number): number => (wasPlaying ? startedAt : zero + delay - EARLY_SECONDS);
+
+/** Manda o canto para o Worker enquanto ele acontece: quando a pessoa termina, quase tudo já foi medido. */
+function hearAhead(mic: Microphone, from: number, denoise: boolean): { following: Following; from: number; stop: () => void } | null {
+  const { sampleRate } = mic.ctx;
+  const following = listener.follow(sampleRate, denoise);
+  if (!following) return null;
+  const sequence = new Sequence(from * sampleRate);
+  const stop = mic.onBlock((block) => { const added = sequence.add(block); if (added) following.push(added); });
+  return { following, from, stop };
 }
 
 /** Com menos chance de voz que isto, o som é ruído e não aparece como nota na tela. */
@@ -173,22 +195,25 @@ function endSinging(): Singing | null {
 export async function finishSinging(): Promise<void> {
   if (get().step === "counting") { cancelVoice(); return; }
   if (get().step !== "singing" || !singing) return;
-  const { mic, take, wasPlaying, startedAt } = singing;
+  const { mic, take, wasPlaying, startedAt, ahead } = singing;
   const engine = studioEngine();
   const delay = voiceDelay(engine, mic);
   const zero = engine.timeOf(0);
   if (zero === null) { cancelVoice(); showNotice(MUSIC_STOPPED); return; }
-  const from = wasPlaying ? startedAt : zero + delay - EARLY_SECONDS;
+  const due = recordingStart(wasPlaying, startedAt, zero, delay);
+  // O atraso medido pode mudar um pouco durante o canto. Se mudou muito, a música recomeçou, e o que foi adiantado não vale.
+  const kept = ahead && Math.abs(ahead.from - due) < SAME_START_SECONDS ? ahead : null;
+  const from = kept?.from ?? due;
   const until = mic.ctx.currentTime + mic.inputLatency;
   const { song } = useStudio.getState();
-  const startBeat = wasPlaying ? engine.scheduledPositionAt(from - delay)?.beat ?? 0 : -secondsToBeats(EARLY_SECONDS, song.bpm);
+  const startBeat = wasPlaying ? engine.scheduledPositionAt(from - delay)?.beat ?? 0 : secondsToBeats(from - delay - zero, song.bpm);
   const turn = nextTurn();
   set({ step: "analysing", take: null, picked: null });
   endSinging();
   startedMusic = false;
   if (!wasPlaying) { engine.pause(); engine.rewind(); }
   const recording = await take.finish(from, until);
-  const measured = await measure(recording, useSettings.getState().singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying });
+  const measured = await measure(recording, useSettings.getState().singMode, { bpm: song.bpm, loopBeats: loopBeats(song), startBeat, fromStart: !wasPlaying }, { following: kept?.following ?? null });
   if (!isTurn(turn)) return;
   set({ step: "idle", take: measured, picked: null });
   if (!measured || isEmptyCapture(measured.capture)) return;

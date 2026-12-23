@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|ruido|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|ruido|voltas|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -220,6 +220,36 @@ async function noiseTest(page) {
   await page.evaluate(() => window.fanOff());
 }
 
+/** A mesma frase em duas voltas do loop, cada uma com erros para um lado. */
+async function repeatTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  await page.request.post(`${URL}api/command`, { data: { tool: "set_song", args: { loop_bars: 2 } } });
+  await page.reload();
+  await page.waitForSelector(".comeco");
+  await startSinging(page);
+  const lapSeconds = 8 * 60 / 110;
+  await page.evaluate((lap) => {
+    const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
+    [[57.3, 60.2, 63.6, 62.3, 59.8], [56.8, 59.6, 64.3, 61.8, 60.3]].forEach((notes, k) => notes.forEach((midi, i) => window.sing(hz(midi), 0.2 + k * lap + i * 0.6, 0.55)));
+  }, lapSeconds);
+  await page.waitForTimeout((lapSeconds + 3.6) * 1000);
+  const done = Date.now();
+  await page.getByRole("button", { name: /^Pronto/ }).click();
+  await page.waitForSelector(".conferir .bloco");
+  const wait = Date.now() - done, names = async () => (await page.locator(".conferir .bloco").allInnerTexts()).join(" ").replace(/\?/g, "").replace(/\s+/g, " ");
+  check("a frase cantada duas vezes vira uma só", (await page.locator(".conferir").innerText()).includes("Você cantou a frase 2 vezes. Juntei as duas") && (await names()) === "Lá Dó Mi Ré Dó", `${await names()}, ${wait} ms depois do Pronto`);
+  await page.getByRole("button", { name: "Usar só a primeira" }).click();
+  await page.getByRole("button", { name: "Juntar as duas" }).waitFor();
+  check("sem juntar, dá para aumentar o loop", await page.getByRole("button", { name: "Aumentar o loop para 4 compassos" }).isVisible());
+  await page.getByRole("button", { name: "Juntar as duas" }).click();
+  await page.getByRole("button", { name: "Usar só a primeira" }).waitFor();
+  await page.getByRole("button", { name: "Colocar como teclado" }).click();
+  await page.waitForSelector(".faixa");
+  const { notes } = (await getSong(page)).song.parts[0];
+  const text = notes.map((n) => `${n.pitch} ${Math.round(12 * Math.log2(n.sungHz / 440) * 10 + 690) / 10}`).join(", ");
+  check("a música recebe a média das voltas", notes.length === 5 && notes.every((n, i) => Math.abs(12 * Math.log2(n.sungHz / 440) + 69 - [57.05, 59.9, 63.95, 62.05, 60.05][i]) < 0.15), text);
+}
+
 async function correctingTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
@@ -292,7 +322,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);

@@ -39,7 +39,7 @@ function LiveMelody() {
   const song = useStudio((s) => s.song);
   const key = hasKey(song) ? song.key : null;
   const beats = song.loopBars * 4;
-  const pass = voiceTrace.points.at(-1)?.pass ?? 0;
+  const pass = voiceTrace.points.at(-1)?.pass ?? 0, again = pass > (voiceTrace.points[0]?.pass ?? 0);
   // Cada volta do loop recomeça o desenho: a linha do tempo passaria por cima do que já foi cantado.
   const points = voiceTrace.points.filter((p) => p.pass === pass);
   const notes = liveNotes(points, key);
@@ -52,7 +52,7 @@ function LiveMelody() {
 
   return (
     <>
-      <Reading name={name} small={octave} hz={voiceTrace.hz === null ? "" : `${formatHz(voiceTrace.hz)} Hz`} phrase={now?.phrase ?? "Ouvindo"} />
+      <Reading name={name} small={octave} hz={voiceTrace.hz === null ? "" : `${formatHz(voiceTrace.hz)} Hz`} phrase={now?.phrase ?? (again ? "Pode repetir" : "Ouvindo")} />
       <div className="pauta">
         <StaffNames rows={rows} lit={lit ?? null} />
         <div className="grade" style={{ "--sem": `${row}%`, "--compassos": song.loopBars }}>

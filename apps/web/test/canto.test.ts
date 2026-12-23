@@ -1,14 +1,16 @@
 import { applyCommand, emptySong, guessKey, keyLabel, midiToHz } from "@songdev/core";
-import type { DetectedNote, Reading, Recording } from "@songdev/listen";
+import { Ear, type DetectedNote, type Reading, type Recording } from "@songdev/listen";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { firstPass, fitToLoop, listen, pastLoop, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
+import { firstPass, fitToLoop, hearMelody, pastLoop, suggestKey, type Fit, type Heard } from "../src/mic/analyse.ts";
+import type { HearJob } from "../src/mic/hear.ts";
+import type { ListenMessage } from "../src/mic/listen.worker.ts";
 import { Cancelled, Listener, type WorkerLike } from "../src/mic/listener.ts";
 import { rnnoiseFromDisk } from "../../../packages/listen/test/rnnoise.ts";
 import { addNoise, phrase, sing } from "../../../packages/listen/test/voice.ts";
 
 const FIT: Fit = { bpm: 120, loopBeats: 16, startBeat: 0, fromStart: false, strength: 1, help: "cantei", version: 0, key: null, fromFirst: false };
 const sung = (midi: number, startSec: number, durationSec = 0.4): DetectedNote => ({ midi, hz: midiToHz(midi), startSec, durationSec, confidence: 1, level: 0.8 });
-const melody = (...notes: DetectedNote[]): Heard => ({ mode: "melodia", notes, hits: [], readings: [], curves: [] });
+const melody = (...notes: DetectedNote[]): Heard => ({ mode: "melodia", notes, hits: [], readings: [], curves: [], laps: 1, joined: false });
 const pitches = (heard: Heard, fit: Fit, edits?: Map<number, string | null>) => fitToLoop(heard, fit, edits).capture.notes.map((n) => `${n.pitch}@${n.startBeat}`);
 
 describe("canto no loop", () => {
@@ -106,14 +108,27 @@ describe("ajuda na afinação", () => {
     expect(pitches(melody(sung(60.2, 0), sung(64, 1)), { ...FIT, help: "inteligente" })).toEqual(["C4@0", "E4@2"]);
   });
   it("silêncio não vira nota", () => {
-    expect(listen({ samples: new Float32Array(48_000), sampleRate: 48_000 }, "melodia", FIT, null)).toEqual({ mode: "melodia", notes: [], hits: [], readings: [], curves: [] });
+    expect(hearMelody(new Ear(48_000, null).finish(new Float32Array(48_000)), FIT, null)).toEqual({ mode: "melodia", notes: [], hits: [], readings: [], curves: [], laps: 1, joined: false });
+  });
+  it("a frase cantada duas vezes vira uma, com a voz da primeira, e dá para ficar só com ela", () => {
+    const first = [57.3, 60.2, 63.7, 62.2, 59.8, 57.3], second = [56.9, 59.7, 64.2, 61.8, 60.3, 56.8];
+    const { samples, sampleRate } = sing([...phrase(first, 0.5, "da"), ...phrase(second, 0.5, "da").map((note) => ({ ...note, startSec: note.startSec + 4 }))]);
+    const listened = new Ear(sampleRate, null).finish(samples), placing: Fit = { ...FIT, loopBeats: 8 };
+    const joined = hearMelody(listened, placing, null), alone = hearMelody(listened, placing, null, false);
+    expect([joined.laps, joined.joined, alone.laps, alone.joined]).toEqual([2, true, 2, false]);
+    expect([joined.notes.length, alone.notes.length]).toEqual([6, 12]);
+    [57.1, 59.95, 63.95, 62, 60.05, 57.05].forEach((midi, i) => expect(Math.abs(joined.notes[i]!.midi - midi)).toBeLessThan(0.15));
+    expect(joined.curves).toEqual(alone.curves.slice(0, 6));
+    expect(pastLoop(joined, placing)).toBeNull();
+    expect(pitches(joined, placing)).toEqual(["A3@0.5", "C4@1.5", "E4@2.5", "D4@3.5", "C4@4.5", "A3@5.5"]);
   });
   it("com o supressor, o ruído não vira nota e a pessoa pode ouvir a gravação limpa", async () => {
     const rnnoise = await rnnoiseFromDisk();
     const noise = new Float32Array(48_000 * 3);
     addNoise(noise, 0.03);
-    expect(listen({ samples: noise, sampleRate: 48_000 }, "melodia", FIT, null, undefined, rnnoise).notes).toEqual([]);
-    const { notes, clean } = listen(sing(phrase([57, 60, 64], 0.5, "da"), { snrDb: 10 }), "melodia", FIT, null, undefined, rnnoise);
+    expect(hearMelody(new Ear(48_000, rnnoise).finish(noise), FIT, null).notes).toEqual([]);
+    const { samples, sampleRate } = sing(phrase([57, 60, 64], 0.5, "da"), { snrDb: 10 });
+    const { notes, clean } = hearMelody(new Ear(sampleRate, rnnoise).finish(samples), FIT, null);
     expect(notes.map((n) => Math.round(n.midi))).toEqual([57, 60, 64]);
     expect(clean!.sampleRate).toBe(48_000);
   });
@@ -121,44 +136,46 @@ describe("ajuda na afinação", () => {
 
 describe("medida fora da linha principal", () => {
   afterEach(() => { vi.useRealTimers(); });
-  const recording: Recording = { samples: Float32Array.of(0.1, 0.2), sampleRate: 48_000 };
+  const recording: Recording = { samples: Float32Array.of(0.1, 0.2, 0.3), sampleRate: 48_000 };
+  const job: HearJob = { recording, mode: "melodia", placing: FIT, key: null, denoise: true, join: true };
   const answer = melody(sung(60, 0));
-  function fake(react: (worker: WorkerLike, message: { id: number; recording: Recording }) => void) {
-    const workers: (WorkerLike & { closed: boolean })[] = [];
+  type Asked = Extract<ListenMessage, { type: "hear" }>;
+  function fake(react: (worker: WorkerLike, message: Asked) => void) {
+    const workers: (WorkerLike & { closed: boolean })[] = [], messages: ListenMessage[] = [];
     const create = () => {
       const worker: WorkerLike & { closed: boolean } = {
         closed: false, onmessage: null, onerror: null, terminate() { this.closed = true; },
-        postMessage(message: { id: number; recording: Recording }) { queueMicrotask(() => react(worker, message)); },
+        postMessage(message) { messages.push(message); if (message.type === "hear") queueMicrotask(() => react(worker, message)); },
       };
       workers.push(worker);
       return worker;
     };
-    return { workers, create };
+    return { workers, messages, create };
   }
   const reply = (worker: WorkerLike, data: object) => worker.onmessage?.({ data } as MessageEvent);
 
   it("usa um Worker só, e a gravação original continua inteira", async () => {
     let received: Recording | null = null;
-    const { workers, create } = fake((worker, { id, recording: sent }) => { received = sent; reply(worker, { id, heard: answer }); });
+    const { workers, create } = fake((worker, { id, job: { recording: sent } }) => { received = sent; reply(worker, { id, heard: answer }); });
     const listener = new Listener(create, () => { throw new Error("não devia medir aqui"); });
-    expect(await listener.hear(recording, "melodia", FIT, null)).toEqual(answer);
-    await listener.hear(recording, "melodia", FIT, null);
+    expect(await listener.hear(job)).toEqual(answer);
+    await listener.hear(job);
     expect(workers).toHaveLength(1);
     expect(received!.samples).toEqual(recording.samples);
     expect(received!.samples.buffer).not.toBe(recording.samples.buffer);
   });
   it("sem Worker, ou com ele quebrado no meio, mede na própria página", async () => {
     const direct = vi.fn(() => answer);
-    expect(await new Listener(() => { throw new Error("bloqueado"); }, direct).hear(recording, "melodia", FIT, null)).toEqual(answer);
+    expect(await new Listener(() => { throw new Error("bloqueado"); }, direct).hear(job)).toEqual(answer);
     const { workers, create } = fake((worker) => worker.onerror?.({} as ErrorEvent));
-    expect(await new Listener(create, direct).hear(recording, "melodia", FIT, null)).toEqual(answer);
+    expect(await new Listener(create, direct).hear(job)).toEqual(answer);
     expect(direct).toHaveBeenCalledTimes(2);
     expect(workers[0]!.closed).toBe(true);
   });
   it("erro do detector chega a quem pediu, sem medir de novo", async () => {
     const direct = vi.fn(() => answer);
     const { create } = fake((worker, { id }) => reply(worker, { id, error: "gravação inválida" }));
-    await expect(new Listener(create, direct).hear(recording, "melodia", FIT, null)).rejects.toThrow("gravação inválida");
+    await expect(new Listener(create, direct).hear(job)).rejects.toThrow("gravação inválida");
     expect(direct).not.toHaveBeenCalled();
   });
   it("um Worker travado é encerrado, e o próximo pedido abre outro", async () => {
@@ -166,23 +183,42 @@ describe("medida fora da linha principal", () => {
     let stuck = true;
     const { workers, create } = fake((worker, { id }) => { if (!stuck) reply(worker, { id, heard: answer }); });
     const listener = new Listener(create, () => answer);
-    const first = expect(listener.hear(recording, "melodia", FIT, null)).rejects.toThrow("não respondeu");
+    const first = expect(listener.hear(job)).rejects.toThrow("não respondeu");
     await vi.advanceTimersByTimeAsync(41_000);
     await first;
     expect(workers[0]!.closed).toBe(true);
     stuck = false;
-    expect(await listener.hear(recording, "melodia", FIT, null)).toEqual(answer);
+    expect(await listener.hear(job)).toEqual(answer);
     expect(workers).toHaveLength(2);
   });
   it("cancelar para a conta, e o próximo canto não espera por ela", async () => {
     let busy = true;
     const { workers, create } = fake((worker, { id }) => { if (!busy) reply(worker, { id, heard: answer }); });
     const listener = new Listener(create, () => answer);
-    const first = expect(listener.hear(recording, "melodia", FIT, null)).rejects.toBeInstanceOf(Cancelled);
+    const first = expect(listener.hear(job)).rejects.toBeInstanceOf(Cancelled);
     listener.cancel();
     await first;
     expect(workers.map((worker) => worker.closed)).toEqual([true, false]);
     busy = false;
-    expect(await listener.hear(recording, "melodia", FIT, null)).toEqual(answer);
+    expect(await listener.hear(job)).toEqual(answer);
+  });
+  it("o que foi ouvido durante o canto não vai de novo no fim", async () => {
+    const { messages, create } = fake((worker, { id }) => reply(worker, { id, heard: answer }));
+    const listener = new Listener(create, () => { throw new Error("não devia medir aqui"); });
+    const following = listener.follow(48_000, true)!;
+    following.push(Float32Array.of(0.1, 0.2));
+    expect(await listener.hear(job, following)).toEqual(answer);
+    expect(messages.map((m) => m.type)).toEqual(["follow", "sound", "hear"]);
+    expect(messages[2]).toMatchObject({ followed: true, job: { recording: { samples: Float32Array.of(0.3) } } });
+  });
+  it("se o canto ao vivo se perdeu ou não serve mais, a gravação inteira é ouvida", async () => {
+    const { messages, create } = fake((worker, { id, followed }) => reply(worker, followed ? { id, error: "se perdeu" } : { id, heard: answer }));
+    const listener = new Listener(create, () => { throw new Error("não devia medir aqui"); });
+    expect(await listener.hear(job, listener.follow(48_000, true))).toEqual(answer);
+    expect(messages.map((m) => m.type)).toEqual(["follow", "hear", "hear"]);
+    for (const other of [{ ...job, denoise: false }, { ...job, mode: "batida" as const }]) await listener.hear(other, listener.follow(48_000, true));
+    expect(messages.slice(3).map((m) => m.type === "hear" && m.followed)).toEqual([false, false, false, false]);
+    expect((messages.at(-1) as Asked).job.recording.samples).toHaveLength(3);
+    expect(new Listener(() => { throw new Error("bloqueado"); }).follow(48_000, true)).toBeNull();
   });
 });

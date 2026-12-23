@@ -1,9 +1,9 @@
-import { hzToMidi, INSTRUMENT_LABELS, noteLabel, pitchToMidi, type InstrumentId, type Note } from "@songdev/core";
+import { hzToMidi, INSTRUMENT_LABELS, noteLabel, pitchToMidi, type InstrumentId, type Note, type Song } from "@songdev/core";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
 import { formatHz, noteName } from "../mic/pitch-text.ts";
 import { useStudio } from "../state/studio.ts";
-import { deletePicked, extendLoop, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
+import { deletePicked, extendLoop, joinRepeats, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
 import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
@@ -40,7 +40,7 @@ export function Review({ take }: { take: SungTake }) {
   return (
     <section className="conferir" aria-label="O que você cantou">
       <div className="conferir-topo">
-        <div><h1>Entendi assim</h1><Summary take={take} /><PastLoop take={take} busy={busy} /></div>
+        <div><h1>Entendi assim</h1><Summary take={take} /><Laps take={take} busy={busy} /><PastLoop take={take} busy={busy} /></div>
         <Listen take={take} busy={busy} />
       </div>
       <div className="rolagem">{beat ? <BeatStaff take={take} /> : <MelodyStaff take={take} picked={picked} />}</div>
@@ -80,16 +80,34 @@ function Summary({ take: { capture, fit, marks, heard } }: { take: SungTake }) {
   );
 }
 
+/** Cantou a mesma frase várias vezes: diz que as voltas viraram uma, e deixa ficar só com a primeira. */
+function Laps({ take, busy }: { take: SungTake; busy: boolean }) {
+  const { laps, joined } = take.heard, past = takePastLoop(take);
+  // Sem juntar e com o loop aumentado, todas as voltas estão na música.
+  if (laps < 2 || (!joined && !past)) return null;
+  const all = laps === 2 ? "as duas" : `as ${laps}`;
+  return (
+    <div className="conferir-passou">
+      <p role="status">{`Você cantou a frase ${laps} vezes. ${joined ? `Juntei ${all}.` : "Só a primeira entrou."}`}</p>
+      <Button className="bt cheio pequeno" off={busy} onClick={() => void joinRepeats(!joined)}>{joined ? "Usar só a primeira" : `Juntar ${all}`}</Button>
+      {!joined && <Extend to={past!.bars} busy={busy} />}
+    </div>
+  );
+}
+
 /** Cantou mais que o loop: diz o que ficou de fora e oferece um loop em que tudo cabe. */
 function PastLoop({ take, busy }: { take: SungTake; busy: boolean }) {
   const past = takePastLoop(take);
-  if (!past) return null;
+  if (!past || (take.heard.laps > 1 && !take.heard.joined)) return null;
   return (
     <div className="conferir-passou">
       <p role="status">Você cantou mais que {bars(take.fit.loopBeats / 4)}, o tamanho do loop. Só a primeira volta entrou.</p>
-      {past.bars && <Button className="bt cheio pequeno" off={busy} onClick={() => void extendLoop(past.bars!)}>Aumentar o loop para {bars(past.bars)}</Button>}
+      <Extend to={past.bars} busy={busy} />
     </div>
   );
+}
+function Extend({ to, busy }: { to: Song["loopBars"] | null; busy: boolean }) {
+  return to && <Button className="bt cheio pequeno" off={busy} onClick={() => void extendLoop(to)}>Aumentar o loop para {bars(to)}</Button>;
 }
 
 function Listen({ take, busy }: { take: SungTake; busy: boolean }) {

@@ -1,5 +1,5 @@
 import { clamp, finiteSamples } from "./dsp.ts";
-import type { DetectedNote, Recording } from "./types.ts";
+import type { DetectedNote } from "./types.ts";
 
 /** O que o app usa do RNNoise compilado para WebAssembly (pacote simple-rnnoise-wasm). */
 export interface Rnnoise {
@@ -78,6 +78,8 @@ class Resampler {
   }
 }
 
+export interface CleanPiece { samples: Float32Array; voice: Float32Array }
+
 /**
  * Tira o ruído do microfone aos pedaços. O que sai está em 48 kHz e no tempo certo:
  * a amostra n é o instante n / 48000 do que entrou, e chega uns 20 ms depois.
@@ -88,13 +90,17 @@ export class NoiseFilter {
   #waiting = new Float32Array(0);
   /** O primeiro quadro que o RNNoise devolve é só o atraso dele. */
   #warm = false;
+  #taken = 0;
+  #given = 0;
 
-  constructor(readonly rnnoise: Rnnoise, sampleRate: number) {
+  constructor(readonly rnnoise: Rnnoise, readonly sampleRate: number) {
     this.#resampler = new Resampler(sampleRate, CLEAN_RATE);
     this.#state = rnnoise.newState();
   }
 
-  push(samples: Float32Array): { samples: Float32Array; voice: Float32Array } {
+  /** Devolve o som limpo que ficou pronto e a chance de haver voz a cada 10 ms dele. */
+  push(samples: Float32Array): CleanPiece {
+    this.#taken += samples.length;
     const added = this.#resampler.push(finiteSamples(samples));
     const input = new Float32Array(this.#waiting.length + added.length);
     input.set(this.#waiting);
@@ -112,28 +118,18 @@ export class NoiseFilter {
       voice[k - skipped] = this.rnnoise.getVadProb(this.#state);
     }
     if (frames > 0) this.#warm = true;
+    this.#given += output.length;
     return { samples: output, voice };
   }
 
+  /** O que ainda estava no filtro, para o som limpo terminar junto com o que entrou. */
+  finish(): CleanPiece {
+    const missing = Math.round((this.#taken / this.sampleRate) * CLEAN_RATE) - this.#given;
+    const { samples, voice } = this.push(new Float32Array(Math.ceil(this.sampleRate * FLUSH_SEC)));
+    return { samples: samples.slice(0, missing), voice: voice.slice(0, Math.ceil(missing / FRAME)) };
+  }
+
   close(): void { this.rnnoise.deleteState(this.#state); }
-}
-
-export interface CleanRecording {
-  recording: Recording;
-  /** Chance de haver voz a cada 10 ms. */
-  voice: Float32Array;
-}
-
-export function removeNoise(rnnoise: Rnnoise, { samples, sampleRate }: Recording): CleanRecording {
-  const length = Math.round((samples.length / sampleRate) * CLEAN_RATE);
-  const filter = new NoiseFilter(rnnoise, sampleRate);
-  try {
-    // O silêncio no fim empurra para fora o que ainda estava no filtro.
-    const input = new Float32Array(samples.length + Math.ceil(sampleRate * FLUSH_SEC));
-    input.set(samples);
-    const clean = filter.push(input);
-    return { recording: { samples: clean.samples.slice(0, length), sampleRate: CLEAN_RATE }, voice: clean.voice.slice(0, Math.ceil(length / FRAME)) };
-  } finally { filter.close(); }
 }
 
 /** Pesos de uma regressão logística sobre notas de canto misturado com ruído, umas cantadas e outras inventadas pelo ruído. */
