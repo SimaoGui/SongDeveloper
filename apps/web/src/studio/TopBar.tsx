@@ -6,8 +6,9 @@ import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { bars, shortKey } from "../ui/instruments.ts";
 import { Brand } from "./Brand.tsx";
-import { pickWav } from "./open.ts";
-import { redo, setBars, SongKey, Tempo, undo, useDownload } from "./song-controls.tsx";
+import { DownloadMenu } from "./DownloadMenu.tsx";
+import { pickFile } from "./open.ts";
+import { redo, setBars, SongKey, Tempo, undo } from "./song-controls.tsx";
 
 /** `busy`: a tela é do canto. Mexer no andamento ou no som estragaria o alinhamento; só o metrônomo continua. */
 export function TopBar({ busy: singing }: { busy: boolean }) {
@@ -15,7 +16,6 @@ export function TopBar({ busy: singing }: { busy: boolean }) {
   const panel = usePanel((s) => s.panel);
   // A medida do atraso acontece nos Ajustes, e a música não pode tocar por cima dos cliques.
   const busy = useVoice((s) => s.step === "measuring") || singing;
-  const { rendering, download } = useDownload();
   const silent = busy || song.parts.length === 0;
   const name = playing && !singing ? "Pausar" : "Tocar";
 
@@ -39,8 +39,8 @@ export function TopBar({ busy: singing }: { busy: boolean }) {
       <div className="acoes">
         <Button className="bt so-ic" aria-label="Desfazer" title="Desfazer" off={busy || !canUndo} onClick={undo}><Icon name="undo" /></Button>
         <Button className="bt so-ic so-largo" aria-label="Refazer" title="Refazer" off={busy || !canRedo} onClick={redo}><Icon name="redo" /></Button>
-        <Button className="bt so-ic so-largo" aria-label="Abrir WAV" title="Abrir um WAV baixado daqui, com as partes para editar" off={busy} onClick={pickWav}><Icon name="open" /></Button>
-        <Button className="bt so-largo" aria-label={rendering ? "Gerando" : "Baixar WAV"} title="Baixar uma volta do loop, pronta para repetir sem emenda" off={silent || rendering} onClick={() => void download()}><Icon name="download" /><span className="baixar">{rendering ? "Gerando" : "Baixar WAV"}</span></Button>
+        <Button className="bt so-ic so-largo" aria-label="Abrir" title="Abrir um projeto, ou um WAV baixado daqui" off={busy} onClick={pickFile}><Icon name="open" /></Button>
+        <DownloadMenu off={silent} />
         <Button className="bt so-ic" aria-label="Ajustes" title="Ajustes" aria-pressed={panel === "ajustes"} off={singing} onClick={() => togglePanel("ajustes")}><Icon name="settings" /></Button>
       </div>
     </header>

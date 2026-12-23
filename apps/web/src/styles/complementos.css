@@ -65,8 +65,15 @@ body { margin: 0; }
 /* Andar pelas notas com as setas não esconde a escolhida atrás dos nomes. */
 .rolagem { scroll-padding: 0 24px 0 76px; }
 
-/* ---------- Abrir um WAV ---------- */
-.app[data-soltar="sim"]::after { content: "Solte para abrir o WAV"; position: absolute; inset: 12px; z-index: 30; display: grid; place-items: center; border: 2px solid var(--tinta); border-radius: 24px; background: var(--fundo); font-size: 28px; font-weight: 550; letter-spacing: -0.02em; opacity: 0.94; pointer-events: none; }
+/* ---------- Baixar e abrir ---------- */
+.app[data-soltar="sim"]::after { content: "Solte para abrir"; position: absolute; inset: 12px; z-index: 30; display: grid; place-items: center; border: 2px solid var(--tinta); border-radius: 24px; background: var(--fundo); font-size: 28px; font-weight: 550; letter-spacing: -0.02em; opacity: 0.94; pointer-events: none; }
+
+.sd .menu { position: fixed; inset: auto; width: min(340px, calc(100% - 32px)); margin: 0; padding: 8px; border: 0; border-radius: 20px; background: var(--fundo); color: var(--tinta); box-shadow: 0 0 0 1px var(--linha), var(--sombra); }
+.sd .menu button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 12px; width: 100%; padding: 12px; border-radius: 12px; text-align: left; }
+.sd .menu button:hover:not([aria-disabled="true"]) { background: var(--superficie); }
+.sd .menu button[aria-disabled="true"] { color: var(--linha-forte); }
+.sd .menu strong { display: block; font-weight: 600; }
+.sd .menu small { display: block; font-size: 14px; color: var(--calmo); text-wrap: pretty; }
 
 /* ---------- Topo apertado ---------- */
 @container sd (min-width: 1120px) and (max-width: 1199.98px) { .baixar { display: none; } }

@@ -13,7 +13,7 @@ import { CountIn } from "./CountIn.tsx";
 import { Lanes } from "./Lanes.tsx";
 import { Live } from "./Live.tsx";
 import { NothingHeard } from "./NothingHeard.tsx";
-import { useWavDrop } from "./open.ts";
+import { useFileDrop } from "./open.ts";
 import { Panel } from "./Panel.tsx";
 import { Review } from "./Review.tsx";
 import { TopBar } from "./TopBar.tsx";
@@ -29,7 +29,7 @@ export function Studio() {
   const beats = loopBeats(song);
   useTalkKey();
   const busy = view !== "comeco" && view !== "faixas";
-  const dropping = useWavDrop(busy || loading);
+  const dropping = useFileDrop(busy || loading);
 
   // Uma só posição para a tela inteira. É o CSS que move a agulha: o React não renderiza a cada quadro.
   useFrame(() => {

@@ -35,7 +35,9 @@ Elas são do [FluidR3 GM](https://github.com/gleitz/midi-js-soundfonts), de Fran
 
 ## Baixar e abrir
 
-**Baixar WAV** gera uma volta do loop. O arquivo toca em qualquer lugar e leva junto as partes da música: para continuar editando, use **Abrir WAV** ou solte o arquivo na tela. Quem receber o arquivo também consegue abrir. Se outro programa regravar o WAV, sobra só o som.
+Em **Baixar** há dois arquivos. O **projeto** (`.songdev`) guarda a música inteira para continuar editando depois, aqui ou em outro computador. O **WAV** é uma volta do loop, para ouvir ou usar em outro programa.
+
+Para continuar, use **Abrir** ou solte o arquivo na tela. O WAV também serve, porque leva as partes junto, mas só enquanto outro programa não o regravar. Quem receber um desses arquivos consegue abrir as partes.
 
 ## Provas da Fase 0
 

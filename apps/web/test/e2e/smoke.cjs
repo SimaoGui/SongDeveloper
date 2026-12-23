@@ -220,7 +220,7 @@ async function timbreTest(page) {
 
 }
 
-/** O WAV baixado volta para o app com as partes editáveis. */
+/** O que o app baixa volta para ele com as partes editáveis. */
 async function openTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.request.post(`${URL}api/turn`, { data: { text: "teclado base", context: { playing: false, positionBeat: 0 } } });
@@ -228,25 +228,35 @@ async function openTest(page) {
   await page.reload();
   await page.waitForSelector(".faixa");
   const saved = (await getSong(page)).song;
-  const [wav] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Baixar WAV" }).click()]);
-  const file = await wav.path(), { size } = statSync(file);
+  const get = async (choice) => {
+    await page.getByRole("button", { name: "Baixar", exact: true }).click();
+    const [file] = await Promise.all([page.waitForEvent("download"), page.locator("#baixar").getByRole("button", { name: choice }).click()]);
+    return file;
+  };
+  const project = await get("Projeto"), wav = await get("WAV");
+  const name = /^loop 110 bpm (La menor )?\d\d-\d\d \d\dh\d\dm\d\d\.(songdev|wav)$/;
+  check("os nomes trazem dia e hora", name.test(project.suggestedFilename()) && name.test(wav.suggestedFilename()), `${project.suggestedFilename()} | ${wav.suggestedFilename()}`);
+  const { size } = statSync(await wav.path());
   check("o WAV sai com uma volta inteira", size > 1_000_000, `${size} bytes`);
-  const pick = async (button, files) => { const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: button }).click()]); await chooser.setFiles(files); };
+  const files = { projeto: { name: "loop.songdev", mimeType: "", buffer: readFileSync(await project.path()) }, wav: { name: "loop.wav", mimeType: "audio/wav", buffer: readFileSync(await wav.path()) } };
+  const pick = async (button, file) => { const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: button, exact: true }).click()]); await chooser.setFiles(file); };
 
-  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
-  await page.reload();
-  await page.waitForSelector(".comeco");
-  await pick("Abrir um WAV baixado daqui", file);
-  await page.waitForSelector(".faixa");
-  check("com a tela vazia, abre direto e igual", isDeepStrictEqual((await getSong(page)).song, saved));
+  for (const [kind, file] of Object.entries(files)) {
+    await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+    await page.reload();
+    await page.waitForSelector(".comeco");
+    await pick("Abrir um projeto salvo", file);
+    await page.waitForSelector(".faixa");
+    check(`com a tela vazia, o ${kind} abre direto e igual`, isDeepStrictEqual((await getSong(page)).song, saved));
+  }
 
   await page.request.post(`${URL}api/command`, { data: { tool: "set_song", args: { bpm: 87 } } });
   await page.reload();
   await page.waitForSelector(".faixa");
-  await pick("Abrir WAV", file);
+  await pick("Abrir", files.projeto);
   await page.getByRole("alertdialog").getByRole("button", { name: "Voltar" }).click();
   check("com música na tela, pergunta antes", (await getSong(page)).song.bpm === 87);
-  await pick("Abrir WAV", file);
+  await pick("Abrir", files.projeto);
   await page.getByRole("alertdialog").getByRole("button", { name: "Abrir" }).click();
   await page.waitForSelector(".ultima:has-text('Abri a música, com 2 partes')");
   check("e troca", (await getSong(page)).song.bpm === saved.bpm);
@@ -254,19 +264,19 @@ async function openTest(page) {
   await page.waitForFunction(() => document.querySelector(".transporte input").value === "87");
   check("Desfazer traz a música anterior", (await getSong(page)).song.bpm === 87);
 
-  const plain = readFileSync(file).subarray(0, 44 + 48_000);
+  const plain = Buffer.from(files.wav.buffer.subarray(0, 44 + 48_000));
   plain.writeUInt32LE(plain.length - 8, 4); plain.writeUInt32LE(48_000, 40);
-  await pick("Abrir WAV", { name: "som.wav", mimeType: "audio/wav", buffer: plain });
-  await page.waitForSelector(".aviso:has-text('só tem o som')");
-  await pick("Abrir WAV", { name: "nota.wav", mimeType: "audio/wav", buffer: Buffer.from("isto não é um som") });
-  await page.waitForSelector(".aviso:has-text('não é um WAV')");
+  await pick("Abrir", { name: "antigo.wav", mimeType: "audio/wav", buffer: plain });
+  await page.waitForSelector(".aviso:has-text('“antigo.wav”, gravado em ')");
+  await pick("Abrir", { name: "nota.wav", mimeType: "audio/wav", buffer: Buffer.from("isto não é um som") });
+  await page.waitForSelector(".aviso:has-text('não é um projeto nem um WAV daqui')");
   check("WAV sem a música e arquivo trocado são explicados", (await getSong(page)).song.bpm === 87);
 
-  const drop = (type) => page.evaluate(async ([type, bytes]) => {
+  const drop = (type) => page.evaluate(([type, text]) => {
     const data = new DataTransfer();
-    data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], "loop.wav", { type: "audio/wav" }));
+    data.items.add(new File([text], "loop.songdev"));
     document.querySelector(".mesa").dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
-  }, [type, readFileSync(file).toString("base64")]);
+  }, [type, files.projeto.buffer.toString()]);
   await drop("dragover");
   await page.waitForSelector('.app[data-soltar="sim"]');
   await drop("drop");

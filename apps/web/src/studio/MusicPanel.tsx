@@ -2,7 +2,8 @@ import { LOOP_BARS } from "@songdev/core";
 import { restart, setMetronome, useStudio } from "../state/studio.ts";
 import { useVoice } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
-import { pickWav } from "./open.ts";
+import { downloadProject } from "./download.ts";
+import { pickFile } from "./open.ts";
 import { redo, setBars, SongKey, Tempo, useDownload } from "./song-controls.tsx";
 import { Switch } from "./Switch.tsx";
 
@@ -27,7 +28,8 @@ export function MusicPanel() {
         <Button className="bt cheio" off={silent} onClick={() => void restart()}>Voltar ao começo</Button>
         <Button className="bt cheio" off={busy || !canRedo} onClick={redo}>Refazer</Button>
         <Button className="bt cheio" off={silent || rendering} onClick={() => void download()}>{rendering ? "Gerando" : "Baixar WAV"}</Button>
-        <Button className="bt cheio" off={busy} onClick={pickWav}>Abrir WAV</Button>
+        <Button className="bt cheio" off={silent} onClick={downloadProject}>Baixar projeto</Button>
+        <Button className="bt cheio" off={busy} onClick={pickFile}>Abrir</Button>
       </div>
     </>
   );

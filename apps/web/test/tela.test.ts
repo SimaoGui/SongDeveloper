@@ -1,6 +1,7 @@
 import { emptySong, hasKey } from "@songdev/core";
 import { SAMPLES } from "@songdev/phase0";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { attachSong, encodePcm16 } from "../src/audio/wav.ts";
 import { isGuided, nextMissing, referenceSong, syllableSteps, totalBeats } from "../src/gravacoes/script.ts";
 import { clickDelay } from "../src/mic/clicks.ts";
 import { LiveBeat, liveNotes, liveVoice } from "../src/mic/live.ts";
@@ -10,7 +11,9 @@ import { useSettings } from "../src/state/settings.ts";
 import { dismissNotice, receive, useStudio } from "../src/state/studio.ts";
 import { viewOf } from "../src/state/view.ts";
 import { useVoice, type SungTake } from "../src/state/voice-state.ts";
+import { fileName, PROJECT } from "../src/studio/download.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
+import { songIn } from "../src/studio/open.ts";
 import { beatText, beatUnder } from "../src/studio/playhead.ts";
 import { drumStaff, pitchStaff, rangeOf, voicePath } from "../src/studio/staff.ts";
 import { readNumber } from "../src/ui/number.ts";
@@ -18,6 +21,21 @@ import { note, part } from "./songs.ts";
 
 // Cada teste começa com um servidor novo.
 afterEach(() => useStudio.setState({ revision: 0 }));
+
+describe("arquivos", () => {
+  const now = new Date(2026, 11, 3, 9, 5, 7);
+  it("o nome diz o andamento, o tom e a hora, sem acento", () => {
+    expect(fileName({ ...emptySong(), bpm: 90 }, now, ".wav")).toBe("loop 90 bpm 03-12 09h05m07.wav");
+    expect(fileName({ ...emptySong(), key: { tonic: "C", mode: "major" }, keySet: true }, now, ".songdev")).toBe("loop 110 bpm Do maior 03-12 09h05m07.songdev");
+  });
+  it("lê a música do projeto e do WAV, e diz quando ela não está lá", async () => {
+    const song = emptySong(), wav = encodePcm16([Float32Array.of(0, 0.5)], 44_100);
+    expect(await songIn(new Blob([JSON.stringify({ app: PROJECT.app, song })]))).toEqual({ song });
+    expect(await songIn(new Blob([attachSong(wav, song)]))).toEqual({ song });
+    expect(await songIn(new Blob([wav]))).toBe("só som");
+    for (const other of ["", "null", "[]", "{}", '{"song":{}}', "texto"]) expect(await songIn(new Blob([other]))).toBe("outro");
+  });
+});
 
 describe("roteiro das gravações", () => {
   it("toda referência cabe em compassos inteiros e no loop que a toca", () => {
