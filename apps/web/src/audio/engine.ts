@@ -198,6 +198,12 @@ export class Engine {
 
   restart(): Promise<void> { return this.play({ from: 0 }); }
 
+  /** Vai para outro ponto do loop. Tocando, a música continua dali; parada, é dali que o próximo Tocar começa. */
+  async seek(beat: number): Promise<void> {
+    this.#resumeAt = Math.max(0, beat) % loopBeats(this.#song);
+    if (this.playing) await this.play(); else this.#changed();
+  }
+
   pause(): void {
     this.#turn++;
     if (!this.#timeline) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loopContent, Timeline, type ScheduledEvent } from "../src/audio/timeline.ts";
-import { note, part, threeParts } from "./songs.ts";
+import { hit, note, part, threeParts } from "./songs.ts";
 
 /** Avança como o motor faz: passos irregulares e horizonte de 150 ms. */
 function run(timeline: Timeline, from: number, to: number, onStep?: (now: number) => void): ScheduledEvent[] {
@@ -59,6 +59,16 @@ describe("loop", () => {
     const kicks = events.filter((e) => e.partId === "bateria");
     kicks.forEach((e, i) => expect(e.startBeat).toBe(i % 16));
     for (let i = 1; i < kicks.length; i++) expect(kicks[i]!.time).toBeGreaterThan(kicks[i - 1]!.time);
+  });
+
+  it("quem começa no meio de uma nota ouve o resto dela, uma vez só", () => {
+    const song = { ...threeParts(), parts: [part("synth_pad", { id: "pad", notes: [note("C4", 0, 4), note("E4", 4, 4), note("G4", 4.5, 0.6)] }), part("drum_kit", { id: "bateria", hits: [hit("kick", 4.9)] })] };
+    const events = run(new Timeline({ time: 10, beat: 5, bpm: 120 }, loopContent(song)), 10, 19);
+    // A de 4 tempos ainda tem 3; a outra está no fim, e a batida já passou.
+    expect(events.slice(0, 1).map((e) => [e.time, e.midi, e.beats, e.seconds])).toEqual([[10, 64, 3, 1.5]]);
+    expect(events.slice(1).map((e) => e.time - 10)).toEqual([5.5, 7.5, 7.75, 7.95].map((t) => expect.closeTo(t, 6)));
+    // Começando do início, nada muda.
+    expect(run(new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(song)), 0, 1).map((e) => e.midi)).toEqual([60]);
   });
 
   it("troca as notas só no começo da próxima volta", () => {

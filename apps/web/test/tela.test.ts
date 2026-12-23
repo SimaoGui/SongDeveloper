@@ -11,6 +11,7 @@ import { dismissNotice, receive, useStudio } from "../src/state/studio.ts";
 import { viewOf } from "../src/state/view.ts";
 import { useVoice, type SungTake } from "../src/state/voice-state.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
+import { beatText, beatUnder } from "../src/studio/playhead.ts";
 import { drumStaff, pitchStaff, rangeOf, voicePath } from "../src/studio/staff.ts";
 import { readNumber } from "../src/ui/number.ts";
 import { note, part } from "./songs.ts";
@@ -133,6 +134,25 @@ describe("campos e cliques", () => {
     expect(nearestNote(boxes, 38, 30)).toBe(1);
     expect(nearestNote(boxes, 120, 44)).toBeNull();
     expect(nearestNote([], 0, 0)).toBeNull();
+  });
+});
+
+describe("barra de tocar", () => {
+  const ruler = { left: 100, width: 800 };
+  it("para onde o ponteiro está e gruda na batida que estiver perto", () => {
+    expect(beatUnder(425, ruler, 16)).toBe(6.5);
+    expect(beatUnder(404, ruler, 16)).toBe(6);
+    expect(beatUnder(396, ruler, 16)).toBe(6);
+    // Em uma régua apertada, ainda dá para parar entre duas batidas.
+    expect(beatUnder(100 + 6.5 * 10, { left: 100, width: 320 }, 32)).toBe(6.5);
+  });
+  it("não sai do loop", () => {
+    expect(beatUnder(20, ruler, 16)).toBe(0);
+    expect(beatUnder(900, ruler, 16)).toBe(15.75);
+    expect(beatUnder(5000, ruler, 16)).toBe(15.75);
+  });
+  it("diz a posição como o músico conta", () => {
+    expect([0, 6.5, 15.75].map(beatText)).toEqual(["compasso 1, tempo 1", "compasso 2, tempo 3,5", "compasso 4, tempo 4,75"]);
   });
 });
 

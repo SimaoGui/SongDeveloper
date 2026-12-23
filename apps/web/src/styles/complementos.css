@@ -23,6 +23,18 @@ body { margin: 0; }
 /* Um pedido comprido encolhe antes da resposta. */
 .ultima .fala { flex: 0 1000 auto; }
 
+/* ---------- Barra de tocar ---------- */
+/* Dá para pegá-la na régua ou em qualquer faixa. Nas faixas, o dedo para cima e para baixo continua rolando a tela. */
+.compassos { cursor: ew-resize; user-select: none; -webkit-user-select: none; touch-action: none; }
+.faixa .grade { touch-action: pan-y; }
+.sd .faixa .grade .nota { touch-action: pan-y; }
+.agulha { pointer-events: auto; transition: scale 0.16s var(--curva); }
+.agulha::after { content: ""; position: absolute; inset: -12px -16px; }
+.linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .agulha, .compassos:hover .agulha { scale: 1.35; }
+.linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .grade, .linha-do-tempo:is([data-perto="sim"], [data-arrastando="sim"]) .grade button, .linha-do-tempo[data-arrastando="sim"] { cursor: ew-resize; }
+.linha-do-tempo[data-arrastando="sim"] { user-select: none; -webkit-user-select: none; }
+.sd .agulha:focus-visible { outline: 2px solid var(--tinta); outline-offset: 3px; }
+
 /* ---------- Conferência ---------- */
 .conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .conferir-topo .conferir-passou p { font-size: 14px; }

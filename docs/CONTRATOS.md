@@ -100,5 +100,7 @@
 - O desenho aprovado está em `styles/estudio.css`. O que o desenho não previu fica em `styles/complementos.css`. As larguras são do app, não da janela: celular até 759 px, tablet até 1119 px, computador acima disso.
 - Preto é a música, laranja é a voz. Nenhuma outra cor.
 - `state/view.ts` diz o que ocupa o palco: sempre uma coisa só. `state/panel.ts` cuida do painel ao lado, um por vez.
+- A barra de tocar se arrasta na régua ou em qualquer faixa (`studio/Ruler.tsx`), com mouse, dedo ou setas. Enquanto a pessoa arrasta, só o desenho anda; ao soltar, `Engine.seek` leva a música. Perto de uma batida ela gruda, e um clique sem arrastar continua sendo da nota embaixo dela.
+- Quem começa a tocar no meio de uma nota ouve o resto dela (`Timeline`).
 - Um botão que pode ficar indisponível usa `ui/Button.tsx`, para o foco não se perder.
-- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `timbres`, `canto`, `ruido`, `voltas`, `correcao` ou `gravacoes`) roda só aquela parte.
+- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `barra`, `timbres`, `canto`, `ruido`, `voltas`, `correcao` ou `gravacoes`) roda só aquela parte.

@@ -175,9 +175,9 @@
 .faixa .traco { stroke-width: 2.5; }
 .faixa[data-muda="sim"] .traco { opacity: 0.35; }
 /* A agulha anda só sobre as notas: um pedaço em cada grade e a cabeça na régua. */
-.faixa .grade::after, .compassos::before, .compassos::after { content: ""; position: absolute; z-index: 2; left: calc(var(--agora, 0.34) * 100%); background: var(--tinta); pointer-events: none; }
+.faixa .grade::after, .agulha, .compassos::after { content: ""; position: absolute; z-index: 2; left: calc(var(--agora, 0.34) * 100%); background: var(--tinta); pointer-events: none; }
 .faixa .grade::after { top: -1px; bottom: 0; width: 2px; margin-left: -1px; }
-.compassos::before { top: 8px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; }
+.agulha { top: 8px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; }
 .compassos::after { top: 14px; bottom: 0; width: 2px; margin-left: -1px; }
 .proxima { padding: 12px 0 16px; }
 .sd .proxima button { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; color: var(--calmo); font-size: 15px; }

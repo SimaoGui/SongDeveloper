@@ -31,6 +31,8 @@ export function loopContent(song: Song): LoopContent {
 
 interface Pass { start: number; beats: number; index: number }
 const KEEP = 16;
+/** Quem começa no meio de uma nota ouve o resto dela, a menos que falte só isto, em batidas. */
+const SHORTEST_REST = 0.25;
 
 export class Timeline {
   /** Mudanças de andamento valem a partir do que ainda não foi agendado; por isso guardamos as anteriores. */
@@ -39,11 +41,14 @@ export class Timeline {
   #content: LoopContent;
   #next: LoopContent | null = null;
   #cursor: number;
+  /** De onde a música começou, até as notas que já vinham soando ali entrarem. */
+  #joinAt: number | null;
 
   constructor(start: Tempo, content: LoopContent) {
     this.#tempos = [start];
     this.#content = content;
     this.#cursor = start.beat;
+    this.#joinAt = start.beat > 0 ? start.beat : null;
     this.#passes = [{ start: 0, beats: content.beats, index: 0 }];
   }
 
@@ -96,6 +101,10 @@ export class Timeline {
         for (const [partId, events] of this.#content.lanes) {
           for (const event of events) {
             const beat = pass.start + event.startBeat;
+            if (from === this.#joinAt) {
+              const left = beat + event.beats - from;
+              if (beat < from && event.midi !== null && left >= SHORTEST_REST) batch.events.push({ ...event, partId, time: timeAt(tempo, from), beats: left, seconds: (left * 60) / tempo.bpm });
+            }
             if (beat < from || beat >= to) continue;
             const time = timeAt(tempo, beat);
             if (time >= notBefore) batch.events.push({ ...event, partId, time, seconds: (event.beats * 60) / tempo.bpm });
@@ -106,6 +115,7 @@ export class Timeline {
         const time = timeAt(tempo, beat);
         if (time >= notBefore) batch.clicks.push({ time, countIn, accent: (((beat - pass.start) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR === 0 });
       }
+      this.#joinAt = null;
       this.#cursor = to;
       if (to === passEnd) this.#nextPass(passEnd);
     }

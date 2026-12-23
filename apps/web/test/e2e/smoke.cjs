@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|timbres|canto|ruido|voltas|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|canto|ruido|voltas|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -142,6 +142,58 @@ async function studioTest(page) {
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   check("cabe em 390 px", width === 390, `${width} px`);
   await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+async function playheadTest(page) {
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+  const notes = [0, 4, 8, 12].map((startBeat, i) => ({ pitch: ["A3", "C4", "E4", "G4"][i], startBeat, beats: 4, velocity: 0.8 }));
+  await page.request.post(`${URL}api/command`, { data: { tool: "add_part", args: { name: "cordas", instrument: "strings", events_from: "written", notes } } });
+  await page.reload();
+  await page.waitForSelector(".faixa");
+  const ruler = await page.locator(".compassos").boundingBox(), lane = await page.locator(".faixa .grade").boundingBox();
+  const x = (beat) => ruler.x + (beat / 16) * ruler.width, onLane = lane.y + lane.height - 6;
+  const beat = () => page.evaluate(() => Number(document.querySelector(".app").style.getPropertyValue("--agora")) * 16);
+  const near = (value, wanted, slack = 0.05) => Math.abs(value - wanted) <= slack;
+  const drag = async (from, to, y) => { await page.mouse.move(x(from), y); await page.mouse.down(); await page.mouse.move(x((from + to) / 2), y, { steps: 4 }); await page.mouse.move(x(to), y, { steps: 4 }); };
+
+  await drag(0, 9.5, onLane);
+  await page.waitForTimeout(60);
+  check("a barra acompanha o mouse, pega no meio da faixa", near(await beat(), 9.5), `${await beat()}`);
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  check("e fica onde soltou, sem começar a tocar", near(await beat(), 9.5) && await page.getByRole("button", { name: "Tocar", exact: true }).isVisible(), `${await beat()}`);
+  await page.getByRole("button", { name: "Tocar", exact: true }).click();
+  await page.waitForTimeout(700);
+  const playing = await beat(), loud = await page.evaluate(() => window.loudness());
+  check("o Tocar começa dali", playing > 9.5 && playing < 11.5, playing.toFixed(2));
+  check("no meio de uma nota longa, o resto dela soa", loud > -45, `${loud.toFixed(1)} dB`);
+
+  await page.mouse.click(x(2), ruler.y + 14);
+  await page.waitForTimeout(500);
+  const jumped = await beat();
+  check("tocando, clicar na régua leva a música para lá", jumped > 2 && jumped < 3.6, jumped.toFixed(2));
+  await page.getByRole("button", { name: "Pausar", exact: true }).click();
+
+  const slider = page.getByRole("slider", { name: "De onde a música toca" });
+  await slider.focus();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(60);
+  check("as setas andam uma batida por vez", near(await beat(), 6) && (await slider.getAttribute("aria-valuetext")) === "compasso 2, tempo 3", `${await beat()}`);
+
+  await drag(6, 12, onLane);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  check("Esc devolve a barra ao lugar", near(await beat(), 6), `${await beat()}`);
+
+  const note = await page.locator(".faixa .nota").nth(1).boundingBox();
+  await page.mouse.click(x(6), note.y + note.height / 2);
+  check("a nota embaixo da barra ainda pode ser escolhida", (await page.locator('.faixa .nota[aria-pressed="true"]').count()) === 1);
+  await drag(6, 3, note.y + note.height / 2);
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  check("arrastar por cima dela não troca a escolha", near(await beat(), 3) && (await page.locator(".faixa .nota").nth(1).getAttribute("aria-pressed")) === "true", `${await beat()}`);
 }
 
 async function timbreTest(page) {
@@ -322,7 +374,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);

@@ -1,6 +1,7 @@
 import { noteLabel, type Note } from "@songdev/core";
 import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { nearestNote } from "./note-place.ts";
+import { beatText } from "./playhead.ts";
 
 /** O que dá para fazer com as notas de um desenho. */
 export interface NoteActions {
@@ -28,12 +29,6 @@ interface Props {
   children?: ReactNode;
   /** Na frente delas. */
   front?: ReactNode;
-}
-
-/** Posição como o músico conta: compasso e tempo, com o quarto de tempo mais próximo. */
-function beatText(beat: number): string {
-  const quarters = Math.round(beat * 4);
-  return `compasso ${Math.floor(quarters / 16) + 1}, tempo ${String((quarters % 16) / 4 + 1).replace(".", ",")}`;
 }
 
 /**

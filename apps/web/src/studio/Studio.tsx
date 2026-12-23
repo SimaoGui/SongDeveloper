@@ -2,6 +2,7 @@ import { loopBeats } from "@songdev/core";
 import { useEffect, useRef } from "react";
 import { currentEngine } from "../state/audio.ts";
 import { usePanel } from "../state/panel.ts";
+import { playheadBeat } from "../state/playhead.ts";
 import { useStudio } from "../state/studio.ts";
 import { isListening, viewOf } from "../state/view.ts";
 import { useVoice } from "../state/voice-state.ts";
@@ -30,11 +31,10 @@ export function Studio() {
   // Uma só posição para a tela inteira. É o CSS que move a agulha: o React não renderiza a cada quadro.
   useFrame(() => {
     const engine = currentEngine();
-    const beat = engine?.position()?.beat ?? engine?.restingBeat ?? 0;
-    const now = Math.min(1, Math.max(0, beat / beats)).toFixed(4);
+    const now = Math.min(1, Math.max(0, playheadBeat() / beats)).toFixed(4);
     const root = app.current!;
     if (root.style.getPropertyValue("--agora") !== now) root.style.setProperty("--agora", now);
-    lightNotes(root, engine?.playing ? beat : null);
+    lightNotes(root, engine?.position()?.beat ?? null);
   });
   // Cada tela começa do alto.
   useEffect(() => { document.getElementById("conteudo")?.scrollTo(0, 0); }, [view]);
