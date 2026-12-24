@@ -17,7 +17,12 @@ export function SectionPanel({ section }: { section: Section }) {
   const edit = (operation: string, change: Record<string, unknown> = {}) => command("edit_section", { operation, section_id: section.id, ...change });
   const resize = (bars: number) => edit("update", { bars });
   // De volta em volta do loop. Um tamanho quebrado, digitado no campo, vai para a volta inteira mais próxima.
-  const shorter = (Math.ceil(section.bars / loopBars) - 1) * loopBars, longer = (Math.floor(section.bars / loopBars) + 1) * loopBars;
+  const shorter = (bars: number) => (Math.ceil(bars / loopBars) - 1) * loopBars, longer = (bars: number) => (Math.floor(bars / loopBars) + 1) * loopBars;
+  /** Cada clique parte do que o anterior deixou, mesmo que a tela ainda não mostre. */
+  const again = (operation: string, change: (now: Section, at: number) => Record<string, unknown>) => void command("edit_section", () => {
+    const list = useStudio.getState().song.sections ?? [], index = list.findIndex((s) => s.id === section.id);
+    return { operation, section_id: section.id, ...change(list[index] ?? section, index < 0 ? at : index) };
+  });
 
   /** Outra seção logo depois desta. Um segundo refrão já nasce igual ao primeiro. */
   async function add(name: string, twin: Section | undefined): Promise<void> {
@@ -37,9 +42,9 @@ export function SectionPanel({ section }: { section: Section }) {
         <div className="linha-campo">
           <span>Compassos</span>
           <div className="passos">
-            <Button className="bt so-ic pequeno cheio" aria-label="Encurtar" title="Encurtar" off={shorter < 1} onClick={() => void resize(shorter)}><Icon name="minus" /></Button>
+            <Button className="bt so-ic pequeno cheio" aria-label="Encurtar" title="Encurtar" off={shorter(section.bars) < 1} onClick={() => again("update", ({ bars }) => ({ bars: Math.max(1, shorter(bars)) }))}><Icon name="minus" /></Button>
             <span className="campo caixa"><NumberField label="Compassos da seção" value={section.bars} min={1} max={MAX_SECTION_BARS} onCommit={resize} /></span>
-            <Button className="bt so-ic pequeno cheio" aria-label="Alongar" title="Alongar" off={longer > MAX_SECTION_BARS} onClick={() => void resize(longer)}><Icon name="plus" /></Button>
+            <Button className="bt so-ic pequeno cheio" aria-label="Alongar" title="Alongar" off={longer(section.bars) > MAX_SECTION_BARS} onClick={() => again("update", ({ bars }) => ({ bars: Math.min(MAX_SECTION_BARS, longer(bars)) }))}><Icon name="plus" /></Button>
           </div>
         </div>
         <div className="linha-campo num"><span>Duração</span><span className="quieto">{clock((section.bars * BEATS_PER_BAR * 60) / song.bpm)}</span></div>
@@ -57,8 +62,8 @@ export function SectionPanel({ section }: { section: Section }) {
       <section>
         <h3>Esta seção</h3>
         <div className="botoes">
-          <Button className="bt cheio pequeno" off={at === 0} onClick={() => void edit("move", { position: at })}>Mover para antes</Button>
-          <Button className="bt cheio pequeno" off={at === sections.length - 1} onClick={() => void edit("move", { position: at + 2 })}>Mover para depois</Button>
+          <Button className="bt cheio pequeno" off={at === 0} onClick={() => again("move", (_, now) => ({ position: Math.max(1, now) }))}>Mover para antes</Button>
+          <Button className="bt cheio pequeno" off={at === sections.length - 1} onClick={() => again("move", (_, now) => ({ position: now + 2 }))}>Mover para depois</Button>
           <button type="button" className="bt cheio pequeno" onClick={() => void add(section.name, section)}>Duplicar</button>
           <button type="button" className="bt cheio pequeno" onClick={() => void edit("remove")}>Tirar</button>
           <button type="button" className="bt cheio pequeno" onClick={() => { closePanel(); void command("set_sections", { sections: [] }); }}>Voltar a um loop só</button>

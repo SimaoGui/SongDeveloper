@@ -240,6 +240,8 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
       const next = { ...forgetPart(song, id), parts: song.parts.filter((p) => p.id !== id) };
       // Sem nenhuma nota, o tom que o canto definiu não vale mais: o próximo canto escolhe de novo.
       if (song.keySung && next.parts.every((p) => p.notes.length === 0)) Object.assign(next, { key: emptySong().key, keySet: undefined, keySung: undefined });
+      // Sem nenhuma parte, a tela volta ao começo, e o que vier depois é outra música.
+      if (next.parts.length === 0) delete next.sections;
       return done(next, `Removi ${part.name}.`);
     }
 

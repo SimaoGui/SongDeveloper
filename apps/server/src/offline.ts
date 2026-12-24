@@ -163,18 +163,32 @@ const EXCEPT = /^(.*) (?:menos|exceto|fora|salvo) (.+)$/;
 const KEEP = /^(?:(?:eu|agora|so|quero|deixa|toca|tocar|ouvir|escutar|mantem) )*(?:tudo|todos|todas|todo mundo)$/;
 const FILLER = /\b([oa]s?|uma?|ess[ae]s?|est[ae]s?|aquel[ae]s?|nenhuma?|de|d[oa]s?|em|n[oa]s?|mais|ouvir|escutar|som|linha|parte|musica|loop|aqui|agora)\b/g;
 
-/** Fala da estrutura da música, com ou sem os nomes das seções. */
 /** "Volta a ser um loop só", "desfaz a divisão": outro jeito de tirar as seções. */
 const ONE_LOOP = /\bloop so\b|\bso um loop\b|\b(?:desfaz|tira|remove|apaga)\w* (?:a |essa |esta )?divisao\b/;
+/** Fala da estrutura da música, com ou sem os nomes das seções. */
 const STRUCTURE = /\b(divid\w+|divisao|estrutur\w+|secao|secoes|arranjo da musica)\b/;
 const EVERYONE = /\b(tudo|todos|todas|todo mundo)\b/;
 const ONLY = /\b(so|somente|apenas)\b/;
 /** Uma parte que sai: "a bateria sai no refrão", "a bateria não toca na introdução". */
-const LEAVES = /\b(sai|saem|some|somem|para|param|cala|calam)\b|\bnao (toca\w*|entra\w*|quero)\b|\bsem\b/;
+const LEAVES = /\b(sai|saem|some|somem|param|cala|calam)\b|\bpara(?= (?:de|n[oa]s?) |$)|\bnao (toc\w+|entr\w+|aparec\w+|quer\w+|tem)\b|\bsem\b/;
+const BETWEEN = /\b(?:antes|depois) d|\bentre\b/;
+const COPY = /\b(?:repet|duplic|copi)\w+/;
+const RENAME = /\b(?:renome\w+|chama\w*|chame|nome)\b/;
+const SWAP = /\bde lugar\b|\bordem\b|\binvert\w+/;
 /** Fora o nome da seção, só há "entra", "toca" ou "ela": quem toca foi dito antes. */
 const ONLY_VERBS = /^(?:(?:e|mas|ele|ela|eles|elas|entr\w+|toc\w+|aparec\w+)\b ?)*$/;
 const GO = /\b(toca\w*|vai|va|vamos|pula|salta|ouvir|escutar|solta|comeca\w*|play|volta)\b/;
-const MIX_IN_SECTION = "O volume e os efeitos valem para a música inteira. Em cada seção, dá para escolher quem toca.";
+/** "Uma ponte", "mais um refrão", "uma nova seção de solo": o artigo vem logo antes do nome. */
+const NEW_SECTION = /\b(?:uma?|outr[oa]|nov[oa])(?: (?:nov[oa]|outr[oa]))?(?: (?:secao|trecho|parte)(?: de)?)? $/;
+const IN_IT = /\b(?:n[oa]s?|d[oa]s?|ness[ae]|nest[ae]) $/;
+/** Fala das notas, e não de onde a parte toca. */
+const ABOUT_NOTES = /\bnot(?:a|inha)s?\b|\bvirad\w+|\bdiferent\w+/;
+/** Diz onde uma parte toca. Sem um destes verbos, o pedido é sobre as notas ou o som dela. */
+const PLACES = /\b(?:entr|toc|aparec|comec|deix|fi[cq]|usa|mant|lev|pass|mov|guard|reserv|volt)\w*\b/;
+/** "Não toca" e "não quero" dizem o que fazer; "não apaga" diz o que não fazer. */
+const NOT_THERE = /\bnao (?:toc|entr|aparec|quer|tem)\w*/;
+const MIX_IN_SECTION = "As notas, o som e o volume de cada parte valem para a música inteira. Em cada seção, dá para escolher quem toca.";
+const KEY_IN_SECTION = "O tom vale para a música inteira. Para mudar, diga só o tom, como “muda para dó maior”.";
 const NO_SECTIONS = "A música ainda não tem seções. Peça, por exemplo, “divide em introdução, verso e refrão”.";
 
 /** "um pouco", sem quantidade, "muito". */
@@ -223,6 +237,7 @@ class Reader {
     const clauses = joinSections(this.#text).split(/\s*(?:[,;.]|\be tambem\b|\be depois\b(?! d[aeo]s?\b)|\bdepois\b(?! d[aeo]s?\b)|\bmas\b|\be\b)\s*/).filter(Boolean);
     const calls: ToolCall[] = [];
     const problems: string[] = [];
+    let where = "";
     for (let i = 0; i < clauses.length; i++) {
       let clause = clauses[i]!;
       // "tira tudo, menos a bateria e o baixo" é um pedido só.
@@ -233,6 +248,11 @@ class Reader {
       const [here, next] = [clause, clauses[i + 1] ?? ""];
       if ((this.#isPlace(here) && instrumentsIn(next).length > 0) || (this.#isPlace(next) && instrumentsIn(here).length > 0 && this.#sectionsIn(here).length === 0)) clause += ` ${clauses[++i]}`;
       while (clauses[i + 1] && instrumentsIn(clause).length > 0 && this.#sectionsIn(clause).length > 0 && this.#sectionsIn(clauses[i + 1]!).length === 0 && this.#isJustNames(clauses[i + 1]!)) clause += ` & ${clauses[++i]}`;
+      while (/\bsem\b/.test(clause) && this.#sectionsIn(clause).length > 0 && /^sem /.test(clauses[i + 1] ?? "") && this.#isJustNames(clauses[i + 1]!.slice(4))) clause += ` & ${clauses[++i]}`;
+      // "No verso entra o coral e sai a bateria": o lugar continua valendo.
+      const place = this.#sectionsIn(clause);
+      if (place.length > 0) where = clause.slice(place[0]!.index, place.at(-1)!.end);
+      else if (where && /\b(?:entr\w+|sai|saem)\b/.test(clause) && instrumentsIn(clause).length > 0) clause += ` no ${where}`;
       const reading = this.#clause(clause);
       // Obedecer só ao resto do pedido poderia fazer o contrário do que a pessoa quer.
       if (reading === HELP_NOT) return { calls: [], text: HELP_NOT };
@@ -340,8 +360,9 @@ class Reader {
   #sectionChange(c: string): Reading | undefined {
     const { sections } = this.#song, found = this.#sectionsIn(c);
     const bare = withoutSections(c, found), mentions = instrumentsIn(bare);
+    if (sections && /\bpara de repetir\b|\bnao repet\w+\b/.test(c)) return [{ tool: "transport", args: { action: "play", repeat: false } }];
+    if ((found.length > 0 || STRUCTURE.test(c)) && NEGATION.test(c) && (!NOT_THERE.test(c) || REMOVE.test(c) || MUTE.test(c))) return HELP_NOT;
     if (found.length === 0) {
-      if (sections && /\bpara de repetir\b|\bnao repet\w+ mais\b/.test(c)) return [{ tool: "transport", args: { action: "play", repeat: false } }];
       if (sections && /\bmusica (inteira|toda|completa)\b/.test(c) && GO.test(c) && mentions.length === 0) return [{ tool: "transport", args: { action: "restart", repeat: false } }];
       if (sections && mentions.length === 0 && ONE_LOOP.test(c)) return this.#do({ tool: "set_sections", args: { sections: [] } });
       if (!STRUCTURE.test(c) || mentions.length > 0) return undefined;
@@ -353,9 +374,10 @@ class Reader {
     }
     const aboutLast = ONLY_VERBS.test(bare) && /\bn[oa]s? /.test(c);
     if (mentions.length > 0 || aboutLast || (EVERYONE.test(bare) && !STRUCTURE.test(c)) || this.#cite(bare).parts.length > 0) return this.#place(c, bare, mentions, found);
-    const names = found.map((s) => s.name);
-    const listing = found.length > 1 && !/\b(antes|depois) d/.test(c) && !REMOVE.test(c) && !MUTE.test(c) && !GO.test(c) && !/\b(repet|duplic)\w+/.test(c);
-    if (STRUCTURE.test(c) || (listing && (!sections || found.some((s) => s.missing) || new Set(names).size < names.length))) return this.#divide(namedSections(c, found));
+    if (keyIn(c, this.#song.key.mode)) return KEY_IN_SECTION;
+    // "Quero introdução, verso, refrão e final": só os nomes, em ordem. Com a música já dividida, dois nomes ainda podem ser outra coisa.
+    const listing = found.length > (sections ? 2 : 1) && !BETWEEN.test(c) && !REMOVE.test(c) && !MUTE.test(c) && !GO.test(c) && !COPY.test(c) && !RENAME.test(c) && !SWAP.test(c);
+    if (STRUCTURE.test(c) || listing) return this.#divide(namedSections(c, found));
     return this.#editSection(c, found);
   }
 
@@ -370,7 +392,9 @@ class Reader {
     const added = exception ? [] : mentions.filter(isNew);
     const { parts, missing } = this.#cite(exception ? exception.spared : added.length > 0 ? "" : bare);
     if (missing) return missing;
-    if (added.length === 0 && !exception && this.#mixes(bare)) return MIX_IN_SECTION;
+    const out = LEAVES.test(c) || MUTE.test(c) || REMOVE.test(c);
+    const placing = out || PLACES.test(c) || ADD.test(c) || ONLY.test(c) || UNMUTE.test(c) || /\b(?:antes|depois|a partir) d/.test(c) || this.#isJustNames(bare) || /^(?:e |com )*(?:tudo|todos|todas|todo mundo)$/.test(bare);
+    if (added.length === 0 && !exception && (!placing || this.#mixes(bare) || ABOUT_NOTES.test(bare) || (!out && /\b(?:mais|menos) /.test(bare)))) return MIX_IN_SECTION;
     if (this.#song.sections) {
       const lost = found.find((s) => s.missing);
       if (lost) return this.#noSection(lost.name);
@@ -383,6 +407,9 @@ class Reader {
     const first = sections.findIndex((s) => ids.includes(s.id));
     const later = /\bdepois d/.test(c) ? sections.slice(first + 1) : /\ba partir d/.test(c) ? sections.slice(first) : null;
     if (later) ids = later.map((s) => s.id);
+    // "Não toca antes do refrão" vale para tudo o que vem antes; "entra antes do refrão", para a seção logo antes.
+    else if (/\bantes d/.test(c)) ids = sections.slice(out ? 0 : Math.max(0, first - 1), first).map((s) => s.id);
+    if (ids.length === 0 && !later) return `Não há nada antes de ${sections[first]?.name ?? "lá"}.`;
     if (ids.length === 0) return `Não há nada depois de ${sections[first]?.name ?? "lá"}.`;
 
     if (added.length > 0) {
@@ -394,7 +421,8 @@ class Reader {
       return calls;
     }
     // "Na introdução só o teclado" fala da seção; "o teclado só na introdução", da parte.
-    const alone = exception ? !KEEP.test(exception.everything) || GO.test(c) : /\b(?:so|somente|apenas) (?:com )?(?:[oa]s? )?(?!n[oa]s? |d[oa]s? |em )/.test(c) && parts.length > 0 && !LEAVES.test(c) && !MUTE.test(c);
+    const who = /\b(?:so|somente|apenas) (?:(?:entr|toc|aparec|comec)\w* )?(?:com )?(?:[oa]s? )?(?!(?:n[oa]s?|d[oa]s?|em|nessa|nesta|depois|a partir) )(.+)/.exec(c)?.[1];
+    const alone = exception ? !KEEP.test(exception.everything) || GO.test(c) : who !== undefined && !out && this.#cite(who).parts.length > 0;
     if (alone) return [...calls, ...this.#do(...ids.map((id) => ({ tool: "edit_section", args: { operation: "update", section_id: id, parts: parts.map((p) => p.id) } })))];
 
     let targets = exception ? parts : parts.length > 0 ? parts : EVERYONE.test(bare) ? this.#everyone() : [];
@@ -403,7 +431,6 @@ class Reader {
       if (!target || typeof target === "string") return `Quem toca aí? A música tem: ${this.#parts.map((p) => p.name).join(", ")}.`;
       targets = [target];
     }
-    const out = LEAVES.test(c) || MUTE.test(c) || REMOVE.test(c);
     for (const part of targets) {
       // "Entra no refrão": quem já tocava em tudo passa a esperar por ele; quem estava fora volta.
       const wasOut = sections.some((s) => ids.includes(s.id) && s.silent.includes(part.id));
@@ -415,30 +442,56 @@ class Reader {
   }
   #mixes = (c: string): boolean => REVERB.test(c) || ECHO.test(c) || DARKER.test(c) || BRIGHTER.test(c) || UP.test(c) || DOWN.test(c);
 
+  /** Ao lado de que seção: "antes do final", "depois do verso", "entre o refrão e o final", "copia para o final". */
+  #beside(c: string, found: SpokenSection[]): { side: string | undefined; beside: number } {
+    const sections = this.#song.sections ?? [], [first, place, end] = found;
+    const at = place ? sections.findIndex((s) => place.ids.includes(s.id)) : -1;
+    if (at < 0) return { side: undefined, beside: -1 };
+    if (/\bentre\b/.test(c) && end) {
+      const between = sections.findIndex((s, i) => place!.ids.includes(s.id) && end.ids.includes(sections[i + 1]?.id ?? ""));
+      return { side: "depois", beside: between >= 0 ? between : at };
+    }
+    if (SWAP.test(c)) return { side: sections.findIndex((s) => first!.ids.includes(s.id)) < at ? "depois" : "antes", beside: at };
+    if (/\bcopi/.test(c)) return { side: "antes", beside: at };
+    const side = /\b(antes|depois) d/.exec(c)?.[1];
+    return { side, beside: side ? at : -1 };
+  }
+
   /** Mudar, tirar, copiar ou tocar uma seção. */
   #editSection(c: string, found: SpokenSection[]): Reading {
     const { sections } = this.#song, first = found[0]!;
     const change = (operation: string, args: object, ids = found.flatMap((s) => s.ids)) => this.#do(...ids.map((section_id) => ({ tool: "edit_section", args: { operation, section_id, ...args } })));
     const length = Number(/\b(\d+) compassos?\b/.exec(c)?.[1]);
-    const side = /\b(antes|depois) d/.exec(c)?.[1], beside = side && found[1] ? sections?.findIndex((s) => found[1]!.ids.includes(s.id)) ?? -1 : -1;
-    const wantsNew = /\b(uma?|outr[oa]|nov[oa]|mais uma?)\b/.test(c.slice(0, first.index)) || (first.missing && ADD.test(c));
+    const { side, beside } = this.#beside(c, found);
+    const lead = c.slice(0, first.index);
+    const wantsNew = NEW_SECTION.test(lead) || (first.missing && ADD.test(c) && !IN_IT.test(lead));
     if (wantsNew && !GO.test(c.replace(/\bcomeca\w*/, ""))) {
       if (!sections) return this.#divide(firstSections(this.#song, found).map((s) => (length && s.name === first.name ? { ...s, bars: length } : s)));
-      const [section] = suggestSections({ ...this.#song, parts: this.#parts as Part[] }, [{ name: first.name, ...(length && { bars: length }) }]);
-      const position = beside >= 0 ? beside + (side === "antes" ? 1 : 2) : first.name === "Introdução" ? 1 : sections.at(-1)!.name === "Final" && first.name !== "Final" ? sections.length : undefined;
-      return this.#do({ tool: "edit_section", args: { operation: "add", ...section, ...(position && { position }) } });
+      // "Coloca uma ponte e um final" são duas; em "uma ponte depois do refrão", o refrão só diz o lugar.
+      if (beside < 0 && found[1] && BETWEEN.test(c)) return this.#noSection(found[1].name);
+      const wanted = beside >= 0 ? [first] : found.filter((s) => s === first || (s.missing && !IN_IT.test(c.slice(0, s.index))));
+      return namedSections(c, wanted).flatMap(({ name, bars = length }) => {
+        const [section] = suggestSections({ ...this.#song, parts: this.#parts as Part[] }, [{ name, ...(bars && { bars }) }]), now = this.#song.sections!;
+        const position = beside >= 0 ? beside + (side === "antes" ? 1 : 2) : name === "Introdução" ? 1 : now.at(-1)!.name === "Final" && name !== "Final" ? now.length : undefined;
+        return this.#do({ tool: "edit_section", args: { operation: "add", ...section, ...(position && { position }) } });
+      });
     }
     if (!sections) return NO_SECTIONS;
     if (first.missing) return this.#noSection(first.name);
+    const called = found[1]?.name ?? /^ (?:para|de|por|como) ([a-z0-9][a-z0-9 -]*)$/.exec(c.slice(first.end))?.[1];
+    if (called && (RENAME.test(c) || (found[1]?.missing && CHANGE.test(c)))) return change("update", { name: called.charAt(0).toUpperCase() + called.slice(1) }, first.ids);
+    if (COPY.test(c) && !/\brepet/.test(c)) return change("duplicate", beside >= 0 ? { position: beside + (side === "antes" ? 1 : 2) } : {}, first.ids.slice(-1));
     if (beside >= 0) {
       const from = sections.findIndex((s) => s.id === first.ids[0]);
       const position = (from < beside ? beside - 1 : beside) + (side === "antes" ? 1 : 2);
       return change("move", { position }, first.ids.slice(0, 1));
     }
-    const times = Number(/\b(\d+) vezes\b/.exec(c)?.[1]) || (/\bdobr[oa]\w*\b|\bmaior\b|\bmais (?:long|comprid)[oa]\b/.test(c) ? 2 : /\bmetade\b|\bmenor\b|\bmais curt[oa]\b/.test(c) ? 0.5 : 0);
-    if (length || times) return found.flatMap((s) => s.ids).flatMap((id) => change("update", { bars: length || Math.max(1, Math.round(sections.find((s) => s.id === id)!.bars * times)) }, [id]));
-    if (/\b(duplic|copi)\w+/.test(c)) return change("duplicate", {});
-    if (REMOVE.test(c) || MUTE.test(c)) return change("remove", {});
+    const times = Number(/\b(\d+) vezes\b/.exec(c)?.[1]) || (/\bdobr[oa]\w*\b|\bmaior\b|\balong\w+|\bmais (?:long|comprid)[oa]\b/.test(c) ? 2 : /\bmetade\b|\bmenor\b|\bencurt\w+|\bmais curt[oa]\b/.test(c) ? 0.5 : 0);
+    if (length || times) {
+      const sizes = namedSections(c, found);
+      return found.flatMap(({ ids }, i) => ids.flatMap((id) => change("update", { bars: sizes[i]!.bars ?? (length || Math.max(1, Math.round(sections.find((s) => s.id === id)!.bars * times))) }, [id])));
+    }
+    if (REMOVE.test(c) || MUTE.test(c) || /\bnao quer\w+/.test(c)) return change("remove", {});
     const repeat = /\b(repet\w+|fica|loop)\b/.test(c) || (GO.test(c) && ONLY.test(c));
     if (repeat || GO.test(c)) return [{ tool: "transport", args: { action: "play", section_id: first.ids[0], ...(repeat && { repeat }) } }];
     return null;

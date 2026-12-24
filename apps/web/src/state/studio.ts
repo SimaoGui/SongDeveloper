@@ -87,8 +87,8 @@ export function followVisibility(): () => void {
 export const needsKey = (): boolean => get().health?.brain === "offline";
 
 let commands: Promise<unknown> = Promise.resolve();
-/** Botões e controles. Um de cada vez, na ordem em que foram usados. */
-export const command = (tool: ToolName, args: Record<string, unknown>): Promise<boolean> => inOrder(() => api.command(tool, args));
+/** Botões e controles. Um de cada vez, na ordem em que foram usados. Uma função monta o pedido na vez dele, com a música que o anterior deixou. */
+export const command = (tool: ToolName, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<boolean> => inOrder(() => api.command(tool, typeof args === "function" ? args() : args));
 function inOrder(change: () => Promise<SongView>): Promise<boolean> {
   const run = commands.then(async () => {
     try {
@@ -108,6 +108,8 @@ function inOrder(change: () => Promise<SongView>): Promise<boolean> {
 export async function openSong(song: Song, asked: string): Promise<void> {
   if (!(await inOrder(() => api.open(song)))) return;
   if (get().playing) pause();
+  // A seção que se repetia era da outra música.
+  await repeatSection(null);
   await restart();
   const { length } = song.parts;
   note({ asked, sang: false, say: `Abri a música, com ${length === 1 ? "uma parte" : `${length} partes`}. Para voltar à que estava aqui, use Desfazer.`, actions: [], question: null, failed: false, latencyMs: null, brain: null });
@@ -174,8 +176,11 @@ async function follow({ transport, actions, section, repeat, song }: TurnRespons
     if (plays.length > 0 && !plays.some((s) => s.id === get().section)) await visit(plays[0]!.id);
   }
   if (transport === "pause") pause();
-  else if (transport === "restart") await restart();
-  else if (transport === "play" || created) { if (!get().playing) await play(); }
+  else if (transport === "restart") {
+    if (section === undefined) await restart();
+    // Voltar ao começo com a música parada só leva a barra; pedir a música inteira, ou a partir de uma seção, é para ouvir.
+    if ((section !== undefined || repeat !== undefined) && !get().playing) await play();
+  } else if (transport === "play" || created) { if (!get().playing) await play(); }
 }
 
 /** Só o estúdio toca a música: uma resposta lenta pode chegar com a pessoa já na tela de gravações. */

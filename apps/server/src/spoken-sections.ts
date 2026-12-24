@@ -40,6 +40,8 @@ export function sectionsIn(text: string, song: Song, here?: string): SpokenSecti
       continue;
     }
     const { name, pattern: word } = words[at]!;
+    // "No final do refrão" e "uma viradinha no final" falam do fim de um trecho.
+    if (name === "Final" && (/^ d[oa]s? /.test(text.slice(place.end)) || /\bvirad\w+ (?:de \w+ )?no $/.test(text.slice(0, place.index)))) continue;
     const same = sections.filter((s) => new RegExp(`^(?:${word})(?: \\d+)?$`).test(plain(s.name)));
     // "Uma virada no final" e "a nota do final" falam do fim do loop.
     if (name === "Final" && same.length === 0 && !/\bencerramento\b|&|\b(?:um|cria|coloca) final\b/.test(text)) continue;

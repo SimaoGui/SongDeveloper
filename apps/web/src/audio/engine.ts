@@ -182,8 +182,9 @@ export class Engine {
    */
   async tryOut(partId: string, timbre?: TimbreId): Promise<void> {
     const part = this.#song.parts.find((p) => p.id === partId);
-    // Com a música tocando, o timbre da parte já está soando.
-    if (!part || (this.playing && !timbre)) return;
+    // Com a música tocando, o timbre da parte já está soando, a não ser que ela não toque nesta seção.
+    const sounding = () => this.playing && !timbre && !this.place().turn.silent.includes(partId);
+    if (!part || sounding()) return;
     const sound = timbre ?? timbreOf(part);
     const attempt = ++this.#attempts;
     const first = part.notes.toSorted((a, b) => a.startBeat - b.startBeat)[0];
@@ -194,7 +195,7 @@ export class Engine {
     await this.ctx.resume();
     await Promise.race([ready, wait(TRY_PATIENCE_MS)]);
     // Outra escolha, ou o Tocar, veio enquanto a gravação carregava.
-    if (attempt !== this.#attempts || (this.playing && !timbre)) return;
+    if (attempt !== this.#attempts || sounding()) return;
     if (!this.playing) this.mixer.silence();
     events.forEach((event, i) => this.#sound(partId, { ...event, delay: i * 0.22, timbre: sound }));
   }

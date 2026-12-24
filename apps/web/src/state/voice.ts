@@ -1,6 +1,7 @@
 import { isAudible, loopBeats, secondsToBeats, type Song } from "@songdev/core";
 import { LIVE_FRAME_SIZE, livePitch, type Rnnoise } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
+import type { Engine } from "../audio/engine.ts";
 import { Sequence, SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
 import { liveBeat } from "../mic/live.ts";
@@ -29,7 +30,12 @@ const MUSIC_STOPPED = "A música parou no meio do canto, e sem ela não sei em q
 
 /** Com o servidor desligado, nada do que a pessoa disser ou cantar chega à música. */
 const available = () => { const { thinking, status } = useStudio.getState(); return get().step === "idle" && !thinking && status === "ready"; };
-const hasDrums = (song: Song) => song.parts.some((p) => p.hits.length > 0 && isAudible(p, song));
+/** Há bateria para dar o tempo em tudo o que vai tocar durante o canto: a seção da barra, ou a música toda se ela já toca. */
+export function hasDrums(song: Song, engine: Pick<Engine, "only" | "place">, whole: boolean): boolean {
+  const only = whole ? engine.only : engine.place().turn.section;
+  const heard = song.sections?.filter((s) => only === null || s.id === only).map((s) => s.silent) ?? [[]];
+  return heard.length > 0 && heard.every((silent) => song.parts.some((p) => p.hits.length > 0 && isAudible(p, song) && !silent.includes(p.id)));
+}
 
 // ---------- Falar ----------
 
@@ -125,7 +131,7 @@ export async function startSinging(): Promise<void> {
     if (!isTurn(turn)) { restMicrophone(); return; }
     // Se alguma seção acaba no meio do loop, cantar por cima da música perderia a conta das voltas.
     const wasPlaying = engine.playing && engine.steady;
-    engine.guide = !hasDrums(useStudio.getState().song);
+    engine.guide = !hasDrums(useStudio.getState().song, engine, wasPlaying);
     engine.duck("singing");
     startedMusic = !wasPlaying;
     if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS, rehearse: true });

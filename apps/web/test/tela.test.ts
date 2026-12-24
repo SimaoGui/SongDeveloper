@@ -12,6 +12,7 @@ import { dismissNotice, receive, useStudio } from "../src/state/studio.ts";
 import { viewOf } from "../src/state/view.ts";
 import { discardTake, waitingRequest } from "../src/state/take.ts";
 import { useVoice, type SungTake } from "../src/state/voice-state.ts";
+import { hasDrums } from "../src/state/voice.ts";
 import { fileName, PROJECT } from "../src/studio/download.ts";
 import { nearestNote } from "../src/studio/note-place.ts";
 import { songIn } from "../src/studio/open.ts";
@@ -231,6 +232,21 @@ describe("pedido e canto", () => {
     useStudio.setState({ status: "ready" });
     dismissNotice();
     expect(useStudio.getState().notice).toBeNull();
+  });
+});
+
+describe("guia do canto", () => {
+  const song = { ...emptySong(), parts: [part("drum_kit", { id: "bateria", hits: [{ drum: "kick", startBeat: 0, velocity: 1 }] })] };
+  const divided = { ...song, sections: [{ id: "intro", name: "Introdução", bars: 4, silent: ["bateria"] }, { id: "verso", name: "Verso", bars: 4, silent: [] }] };
+  const at = (section: string | null, only: string | null = null) => ({ only, place: () => ({ turn: { start: 0, beats: 16, section, nth: 0, silent: [] }, beat: 0 }) }) as unknown as Parameters<typeof hasDrums>[1];
+  it("só dispensa o clique onde a bateria toca", () => {
+    expect(hasDrums(song, at(null), false)).toBe(true);
+    expect(hasDrums(divided, at("intro"), false)).toBe(false);
+    expect(hasDrums(divided, at("verso"), false)).toBe(true);
+  });
+  it("com a música já tocando, vale o que ainda vem pela frente", () => {
+    expect(hasDrums(divided, at("verso"), true)).toBe(false);
+    expect(hasDrums(divided, at("verso", "verso"), true)).toBe(true);
   });
 });
 

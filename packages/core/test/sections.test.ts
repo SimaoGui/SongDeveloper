@@ -95,6 +95,11 @@ describe("seções", () => {
     expect("sections" in none).toBe(false);
     expect(must(divided, ["set_sections", { sections: [] }])).toEqual(band);
   });
+  it("sem a última parte, não sobra divisão para a próxima música", () => {
+    const duo = must(divided, ["remove_part", { part_id: drums }], ["remove_part", { part_id: bass }]);
+    expect(ids(duo)).toEqual(ids(divided));
+    expect("sections" in must(duo, ["remove_part", { part_id: keys }])).toBe(false);
+  });
   it("têm limite de quantidade e de tamanho", () => {
     const many = must(band, ["set_sections", { sections: Array.from({ length: MAX_SECTIONS }, () => ({ name: "Verso", bars: 4 })) }]);
     expect(run(many, "edit_section", { operation: "add", name: "Final" })).toMatchObject({ ok: false, error: expect.stringContaining("16 seções") });
