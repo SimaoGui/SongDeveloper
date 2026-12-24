@@ -15,7 +15,7 @@ export interface Talk {
   spoken: readonly Span[];
   /** Onde ela cantou, ou null se foi tudo fala. */
   sung: Span | null;
-  /** O quanto separar explica melhor que "foi tudo canto". Abaixo de `SURE`, vale perguntar. */
+  /** O quanto separar explica melhor que "foi tudo canto". Abaixo de `SURE`, pode ter sido só canto. */
   margin: number;
 }
 /** Nas gravações de teste, nenhum canto separado por engano passou de 10. */

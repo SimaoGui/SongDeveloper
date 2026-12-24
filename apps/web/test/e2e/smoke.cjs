@@ -315,6 +315,14 @@ async function openTest(page) {
   check("soltar o arquivo na tela também abre", (await page.locator('.app[data-soltar="sim"]').count()) === 0);
 }
 
+/** Com um pedido à espera, a conferência fica na tela, com tudo liberado, até a pessoa escolher. */
+async function reviewWaits(page, name) {
+  await page.waitForSelector(".conferir .bloco");
+  await page.waitForTimeout(1500);
+  const free = async (button) => page.getByRole("button", { name: button, exact: true }).isEnabled({ timeout: 500 }).catch(() => false);
+  check(name, (await free("Como cantei")) && (await free("Usar neste pedido")) && (await getSong(page)).song.parts.length === 0);
+}
+
 async function singingTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
@@ -322,7 +330,6 @@ async function singingTest(page) {
   await page.fill("#pedido", "Quero um teclado base tocando assim");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".ultima:has-text('Agora cante')");
-  await page.request.post(`${URL}api/_teste`, { data: { failNext: true } });
   await singThree(page);
   await page.waitForTimeout(1050);
   const reading = await page.locator(".leitura").innerText();
@@ -330,6 +337,12 @@ async function singingTest(page) {
   check("a tela inteira fica laranja enquanto canta", (await page.locator(".app").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(255, 87, 34)");
   await page.waitForTimeout(1300);
   await page.getByRole("button", { name: /^Pronto/ }).click();
+  await reviewWaits(page, "depois de cantar, as opções ficam na tela até a pessoa escolher");
+  await page.getByRole("button", { name: "Como cantei" }).click();
+  check("e dá para usá-las", (await page.getByRole("button", { name: "Como cantei" }).getAttribute("aria-pressed")) === "true");
+  await page.getByRole("button", { name: "Inteligente" }).click();
+  await page.request.post(`${URL}api/_teste`, { data: { failNext: true } });
+  await page.getByRole("button", { name: "Usar neste pedido" }).click();
   await page.waitForSelector(".ultima:has-text('não respondeu')");
   check("com erro do servidor, o canto continua na tela com o aviso", await page.locator(".conferir").isVisible());
   await page.getByRole("button", { name: "Usar neste pedido" }).click();
@@ -385,6 +398,9 @@ async function speakingTest(page) {
   await melody(3.8);
   await page.waitForTimeout(7000);
   await done();
+  await reviewWaits(page, "falando e cantando, as opções também esperam a pessoa");
+  check("e nada foi enviado ainda", (await heard()).length === 0);
+  await page.getByRole("button", { name: "Usar neste pedido" }).click();
   await page.waitForSelector(".faixa");
   const { notes } = (await getSong(page)).song.parts[0], [seconds] = await heard();
   check("a fala vai como pedido, e só o canto vira a parte", notes.map((n) => n.pitch).join(" ") === "A3 C4 E4 D4 A3" && notes[0].startBeat === 0, notes.map((n) => `${n.pitch}@${n.startBeat}`).join(" "));
