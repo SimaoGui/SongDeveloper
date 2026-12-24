@@ -164,9 +164,15 @@ export async function placeCapture(args: Record<string, unknown>, capture: Captu
 }
 
 /** Depois de criar uma parte, a música toca sozinha: é para ouvir o que entrou. */
-async function follow({ transport, actions, section, repeat }: TurnResponse): Promise<void> {
+async function follow({ transport, actions, section, repeat, song }: TurnResponse): Promise<void> {
   if (section !== undefined || repeat !== undefined) await toSection(section ?? get().section, repeat);
-  const created = actions.some((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
+  const created = actions.findLast((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
+  if (created && !transport && section === undefined && !get().playing) {
+    // Uma parte só do refrão se ouve no refrão, e não depois da música inteira até lá.
+    const partId = created.tool === "add_part" ? song.parts.at(-1)?.id : (created.args as { part_id?: string }).part_id;
+    const plays = song.sections?.filter((s) => partId !== undefined && !s.silent.includes(partId)) ?? [];
+    if (plays.length > 0 && !plays.some((s) => s.id === get().section)) await visit(plays[0]!.id);
+  }
   if (transport === "pause") pause();
   else if (transport === "restart") await restart();
   else if (transport === "play" || created) { if (!get().playing) await play(); }

@@ -49,9 +49,13 @@ São 15 instrumentos e 86 timbres: pianos, teclados, órgãos, violões e guitar
 
 Elas vêm de coleções livres, em domínio público (CC0) ou CC BY, com adaptações: VSCO 2 Community Edition, VCSL, MTG Solo Saxophones, VocalSet, FluidR3 GM e outras. A lista com autores e licenças está em [CREDITOS.txt](apps/web/public/timbres/CREDITOS.txt). Quem distribuir o programa precisa manter esses créditos. Como elas são montadas está em [tools/timbres](tools/timbres/README.md).
 
+## Seções
+
+A música começa como um loop. Para ela ter introdução, verso e refrão, peça (“divide a música em introdução, verso e refrão”, “coloca um coral angelical só no refrão”) ou use **Dividir em introdução, verso e refrão**, embaixo das faixas. A fila no alto mostra a música inteira: clique em uma seção para ir até ela, no nome para mudar o tamanho e quem toca, e no botão ao lado para repetir só aquele trecho.
+
 ## Baixar e abrir
 
-Em **Baixar** há dois arquivos. O **projeto** (`.songdev`) guarda a música inteira para continuar editando depois, aqui ou em outro computador. O **WAV** é uma volta do loop, para ouvir ou usar em outro programa.
+Em **Baixar** há dois arquivos. O **projeto** (`.songdev`) guarda a música inteira para continuar editando depois, aqui ou em outro computador. O **WAV** é a música inteira, ou uma volta do loop enquanto ela não tem seções, para ouvir ou usar em outro programa.
 
 Para continuar, use **Abrir** ou solte o arquivo na tela. O WAV também serve, porque leva as partes junto, mas só enquanto outro programa não o regravar. Quem receber um desses arquivos consegue abrir as partes.
 

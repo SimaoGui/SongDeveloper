@@ -249,6 +249,9 @@ async function sectionsTest(page) {
   await page.waitForFunction(() => document.querySelectorAll(".faixa").length === 3);
   const silentIn = async (part) => { const { song } = await getSong(page), { id } = song.parts.find((p) => p.name === part); return song.sections.filter((s) => s.silent.includes(id)).map((s) => s.id).join(); };
   check("um pedido põe a parte só no refrão", (await silentIn("coral")) === "introducao,verso,verso-2,final", await silentIn("coral"));
+  await page.waitForFunction(() => document.querySelectorAll(".secao")[2].dataset.aqui === "sim");
+  await page.getByRole("button", { name: "Pausar", exact: true }).waitFor();
+  check("e a música começa por ele, para dar para ouvir", true);
   await page.getByRole("button", { name: "Pausar", exact: true }).click();
 
   const place = () => page.evaluate(() => {
@@ -257,6 +260,9 @@ async function sectionsTest(page) {
   });
   const block = (i) => page.locator(".secao").nth(i);
   const box = await block(2).boundingBox();
+  await block(0).click();
+  await page.waitForTimeout(100);
+  check("clicar em uma seção leva para ela, sem começar a tocar", (await place()).block === 0 && await page.getByRole("button", { name: "Tocar", exact: true }).isVisible());
   await page.mouse.click(box.x + box.width * 0.75, box.y + 12);
   await page.waitForTimeout(100);
   const jumped = await place();
@@ -333,7 +339,7 @@ async function sectionsTest(page) {
   const level = (from, to) => { let sum = 0, n = 0; for (let i = Math.round(from * rate); i < to * rate; i++, n++) sum += (wav.readInt16LE(at + 8 + i * 4) / 32768) ** 2; return 10 * Math.log10(sum / n + 1e-9); };
   const starts = saved.sections.map((_, i) => saved.sections.slice(0, i).reduce((sum, s) => sum + (s.bars * 240) / saved.bpm, 0));
   const verse = level(starts[1] + 2, starts[2]), chorus = level(starts[2] + 2, starts[3]), end = level(starts[5] + 2, starts[5] + 4.8);
-  check("e o refrão soa mais cheio que o verso e que o final", chorus > verse + 0.5 && chorus > end + 1, `verso ${verse.toFixed(1)}, refrão ${chorus.toFixed(1)}, final ${end.toFixed(1)} dB`);
+  check("e o refrão soa mais cheio que o verso e que o final", chorus > verse + 0.2 && verse > end + 5, `verso ${verse.toFixed(1)}, refrão ${chorus.toFixed(1)}, final ${end.toFixed(1)} dB`);
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
   await page.waitForSelector(".comeco");

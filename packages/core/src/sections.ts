@@ -42,7 +42,8 @@ export function songTurns(song: Song): Turn[] {
 }
 
 const FEMININE = /^(?:intro|estrofe|ponte|parte|quebra|\w*a|\w*cao)$/;
-const isFeminine = (name: string): boolean => FEMININE.test(plain(name).split(/[\s-]/)[0]!);
+/** "uma Ponte", "um Refrão". */
+export const isFeminine = (name: string): boolean => FEMININE.test(plain(name).split(/[\s-]/)[0]!);
 /** O nome da seção. Quando há mais de uma com ele, diz qual delas é: "2º Refrão". */
 export function sectionLabel(sections: readonly Section[], section: Section): string {
   const same = sections.filter((s) => s.name === section.name);

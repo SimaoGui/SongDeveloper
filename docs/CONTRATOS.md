@@ -22,6 +22,18 @@
 7. Textos da tela em português do Brasil. Código e nomes de funções em inglês.
 8. Importações locais com extensão `.ts`.
 
+## Seções
+
+- O loop continua sendo o material da música. `song.sections` é a ordem em que ele toca: cada seção tem nome, compassos e `silent`, as partes que não tocam nela. Sem o campo, a música é um loop só, como as antigas.
+- `silent` guarda quem fica de fora, e não quem toca: assim uma parte nova entra na música inteira. Apagar a parte tira o nome dela dessas listas.
+- Uma seção repete o loop até completar os compassos e pode acabar no meio dele. O nome pode se repetir; o identificador, não (`refrao`, `refrao-2`), e ele não muda quando o nome muda.
+- As contas ficam em `packages/core/src/sections.ts`. `songTurns` diz que voltas do loop a música tem, na ordem; `sectionLabel` e `inSections` dão o nome para a tela e para as frases; `suggestSections` escolhe quem toca em cada trecho quando a pessoa só diz os nomes.
+- Comandos: `set_sections` monta a ordem inteira (lista vazia volta a um loop só), `edit_section` mexe em uma, `place_part` põe ou tira uma parte, e `add_part.sections` já coloca a parte nova só ali. `transport` leva para uma seção e liga ou desliga a repetição.
+- No áudio, `Timeline` anda de volta em volta (`Turn`). Notas novas esperam a próxima volta, mas quem toca na seção muda na hora. `Engine.repeat` prende a música em uma seção. Enquanto a pessoa canta e confere, a seção atual toca em voltas inteiras (`rehearse`), para o canto caber no loop.
+- Com uma seção se repetindo, o que entra de novo entra só nela, por pedido ou pelo botão Colocar.
+- Volume, efeitos e notas são da parte, e valem na música inteira.
+- O WAV de uma música com seções vai do começo ao fim, com a última nota sumindo. As notas entram na mesa aos poucos (`render.ts`); no computador de teste, dez minutos com sete partes levaram 50 s.
+
 ## Timbres
 
 - O catálogo é `TIMBRES`, em `packages/core/src/timbres.ts`: `label` para listas, `name` para frases. O primeiro de cada instrumento é o padrão. O identificador de um timbre nunca muda, porque fica gravado nas músicas.
@@ -131,8 +143,9 @@
 - O desenho aprovado está em `styles/estudio.css`. O que o desenho não previu fica em `styles/complementos.css`. As larguras são do app, não da janela: celular até 759 px, tablet até 1119 px, computador acima disso.
 - Preto é a música, laranja é a voz. Nenhuma outra cor.
 - `state/view.ts` diz o que ocupa o palco: sempre uma coisa só. `state/panel.ts` cuida do painel ao lado, um por vez.
+- A faixa das seções (`studio/Sections.tsx`) mostra a música inteira; a régua e as faixas, embaixo dela, mostram a volta do loop em que a barra está. `useStudio.section` é a seção sob a barra. O painel `secao` muda uma seção por vez.
 - A barra de tocar se arrasta na régua ou em qualquer faixa (`studio/Ruler.tsx`), com mouse, dedo ou setas. Enquanto a pessoa arrasta, só o desenho anda; ao soltar, `Engine.seek` leva a música. Perto de uma batida ela gruda, e um clique sem arrastar continua sendo da nota embaixo dela.
 - Quem começa a tocar no meio de uma nota ouve o resto dela (`Timeline`).
 - O projeto baixado (`.songdev`) é um JSON com `app` e `song`, a mesma música do `song.json`. O WAV também leva a música, em um trecho próprio, `SDev` (`audio/wav.ts`): tocadores o ignoram, e programas que regravam o arquivo o jogam fora. `studio/open.ts` lê os dois e manda para `POST /api/open`, que troca a música e deixa desfazer. Quem recebe um desses arquivos recebe as partes, com o traço do canto.
 - Um botão que pode ficar indisponível usa `ui/Button.tsx`, para o foco não se perder.
-- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `barra`, `timbres`, `abrir`, `canto`, `ruido`, `voltas`, `correcao` ou `gravacoes`) roda só aquela parte.
+- `node apps/web/test/e2e/smoke.cjs` passa por tudo em um navegador de verdade, com uma API de mentira. Com um nome no fim (`estudio`, `barra`, `secoes`, `timbres`, `abrir`, `canto`, `ruido`, `falar`, `voltas`, `correcao` ou `gravacoes`) roda só aquela parte.

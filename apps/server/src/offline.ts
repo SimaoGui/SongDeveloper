@@ -1,5 +1,5 @@
 import {
-  applyCommand, BPM_RANGE, isInKey, isSongCommand, keyLabel, listOf, LOOP_BARS, loopBeats, parseCommand, phraseBars, pitchToMidi, suggestSections, timbreOf, TIMBRES, timbresOf, TONICS, USUAL_SECTIONS,
+  applyCommand, BPM_RANGE, isFeminine, isInKey, isSongCommand, keyLabel, listOf, LOOP_BARS, loopBeats, parseCommand, phraseBars, pitchToMidi, sectionLabel, suggestSections, timbreOf, TIMBRES, timbresOf, TONICS, USUAL_SECTIONS,
   type InstrumentId, type Key, type Mode, type Part, type Pattern, type Song, type TimbreId,
 } from "@songdev/core";
 import { arrange } from "./arrange.ts";
@@ -164,6 +164,8 @@ const KEEP = /^(?:(?:eu|agora|so|quero|deixa|toca|tocar|ouvir|escutar|mantem) )*
 const FILLER = /\b([oa]s?|uma?|ess[ae]s?|est[ae]s?|aquel[ae]s?|nenhuma?|de|d[oa]s?|em|n[oa]s?|mais|ouvir|escutar|som|linha|parte|musica|loop|aqui|agora)\b/g;
 
 /** Fala da estrutura da música, com ou sem os nomes das seções. */
+/** "Volta a ser um loop só", "desfaz a divisão": outro jeito de tirar as seções. */
+const ONE_LOOP = /\bloop so\b|\bso um loop\b|\b(?:desfaz|tira|remove|apaga)\w* (?:a |essa |esta )?divisao\b/;
 const STRUCTURE = /\b(divid\w+|divisao|estrutur\w+|secao|secoes|arranjo da musica)\b/;
 const EVERYONE = /\b(tudo|todos|todas|todo mundo)\b/;
 const ONLY = /\b(so|somente|apenas)\b/;
@@ -326,6 +328,12 @@ class Reader {
     }
     return calls;
   }
+  /** "O segundo verso" pode faltar em uma música que tem um. */
+  #noSection(name: string): string {
+    const sections = this.#song.sections!;
+    if (sections.some((s) => s.name === name)) return `Não achei essa seção. A música tem: ${listOf(sections.map((s) => sectionLabel(sections, s)))}.`;
+    return `Não achei ${name} na música. Ela tem: ${this.#sectionNames()}. Para criar, diga “acrescenta ${isFeminine(name) ? "uma" : "um"} ${name.toLowerCase()}”.`;
+  }
   #sectionNames = (): string => listOf([...new Set(this.#song.sections?.map((s) => s.name))]);
 
   /** undefined: o trecho não fala de seções. */
@@ -335,6 +343,7 @@ class Reader {
     if (found.length === 0) {
       if (sections && /\bpara de repetir\b|\bnao repet\w+ mais\b/.test(c)) return [{ tool: "transport", args: { action: "play", repeat: false } }];
       if (sections && /\bmusica (inteira|toda|completa)\b/.test(c) && GO.test(c) && mentions.length === 0) return [{ tool: "transport", args: { action: "restart", repeat: false } }];
+      if (sections && mentions.length === 0 && ONE_LOOP.test(c)) return this.#do({ tool: "set_sections", args: { sections: [] } });
       if (!STRUCTURE.test(c) || mentions.length > 0) return undefined;
       if (/\b(qual|quais|que|quantas)\b/.test(c)) return sections ? `A música tem: ${this.#sectionNames()}.` : NO_SECTIONS;
       if (MUTE.test(c) || REMOVE.test(c) || /\bsem\b/.test(c)) return sections ? this.#do({ tool: "set_sections", args: { sections: [] } }) : NO_SECTIONS;
@@ -364,7 +373,7 @@ class Reader {
     if (added.length === 0 && !exception && this.#mixes(bare)) return MIX_IN_SECTION;
     if (this.#song.sections) {
       const lost = found.find((s) => s.missing);
-      if (lost) return `Não achei ${lost.name} na música. Ela tem: ${this.#sectionNames()}.`;
+      if (lost) return this.#noSection(lost.name);
     } else {
       calls.push(...this.#do({ tool: "set_sections", args: { sections: firstSections(this.#song, found) } }));
       found = this.#sectionsIn(c);
@@ -420,7 +429,7 @@ class Reader {
       return this.#do({ tool: "edit_section", args: { operation: "add", ...section, ...(position && { position }) } });
     }
     if (!sections) return NO_SECTIONS;
-    if (first.missing) return `Não achei ${first.name} na música. Ela tem: ${this.#sectionNames()}.`;
+    if (first.missing) return this.#noSection(first.name);
     if (beside >= 0) {
       const from = sections.findIndex((s) => s.id === first.ids[0]);
       const position = (from < beside ? beside - 1 : beside) + (side === "antes" ? 1 : 2);

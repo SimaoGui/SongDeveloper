@@ -92,10 +92,12 @@ export function arrange(instrument: InstrumentId, song: Song, request: string): 
     };
   }
   const low = instrument === "strings" || /\bfeminin/.test(request) ? 60 : 52;
+  // "Acordes oitavados": cada nota soa também uma oitava acima.
+  const block = (degree: number) => chord(degree, low).flatMap((m) => (/\boitavad[oa]s?\b/.test(request) ? [m, m + 12] : [m]));
   if (instrument === "piano" || instrument === "electric_piano") {
-    return { notes: bars.flatMap(({ degree, from }) => [[0, 1.5, 0.85], [1.5, 1, 0.65], [2.5, 1.5, 0.75]].flatMap(([at, beats, velocity]) => chord(degree, low).map((m) => note(m, from + at!, beats!, velocity!)))) };
+    return { notes: bars.flatMap(({ degree, from }) => [[0, 1.5, 0.85], [1.5, 1, 0.65], [2.5, 1.5, 0.75]].flatMap(([at, beats, velocity]) => block(degree).map((m) => note(m, from + at!, beats!, velocity!)))) };
   }
-  return { notes: bars.flatMap(({ degree, from }) => chord(degree, low).map((m) => note(m, from, BEATS_PER_BAR, 0.65))), pattern: "block_chords" };
+  return { notes: bars.flatMap(({ degree, from }) => block(degree).map((m) => note(m, from, BEATS_PER_BAR, 0.65))), pattern: "block_chords" };
 }
 
 function drums(loopBars: number, request: string): Hit[] {
