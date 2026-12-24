@@ -36,6 +36,32 @@ body { margin: 0; }
 .sd .agulha:focus-visible { outline-offset: 3px; }
 .sd .agulha[data-ponteiro]:focus-visible { outline: none; }
 
+/* ---------- Seções ---------- */
+/* A música inteira em cima da régua: cada bloco tem o tamanho da seção e um risco para cada parte que toca nela. */
+.secoes { display: grid; grid-template-columns: var(--ficha) minmax(0, 1fr); align-items: center; padding: 4px 0 8px; }
+.secoes-fila { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -4px; padding: 4px; }
+.sd .secao { position: relative; flex: var(--tamanho) 1 0; min-width: 92px; height: 56px; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; padding: 8px 10px; border-radius: 10px; overflow: hidden; background: var(--superficie); color: var(--calmo); transition: background-color 0.12s; }
+.sd .secao:hover, .sd .secao[data-aqui="sim"] { background: var(--superficie-2); color: var(--tinta); }
+.sd .secao[data-aberta="sim"] { box-shadow: inset 0 0 0 2px var(--tinta); }
+.secao-nome { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; font-weight: 550; line-height: 1.2; white-space: nowrap; }
+.sd .secao-nome .ic { width: 14px; height: 14px; }
+/* Metade de cada fatia é risco e metade é espaço: com muitas partes, os dois afinam juntos. */
+.secao-partes { display: flex; flex-direction: column; flex: 0 1 20px; justify-content: flex-end; }
+.secao-partes i { flex: 0 1 4px; background: linear-gradient(currentColor, currentColor) bottom / 100% 50% no-repeat; }
+.secao-partes i[data-toca="nao"] { opacity: 0.16; }
+.sd .secao[data-aqui="sim"]::after { content: ""; position: absolute; top: 50%; bottom: 0; left: calc(var(--na-secao, 0) * 100%); width: 2px; margin-left: -1px; background: var(--tinta); box-shadow: 0 0 0 2px var(--superficie-2); pointer-events: none; }
+/* Uma seção que acaba no meio do loop: o resto da volta não toca. */
+.linha-do-tempo:has(.secoes) .faixa .grade::before { content: ""; position: absolute; z-index: 1; inset: 0 0 0 calc(var(--fim, 1) * 100%); background: var(--fundo); opacity: 0.72; pointer-events: none; }
+.proxima { display: flex; flex-wrap: wrap; gap: 0 32px; }
+.sd .proxima .dividir .ic { color: inherit; }
+.passos { display: flex; align-items: center; gap: 4px; }
+.sd .campo.nome { flex: 0 1 220px; }
+.sd .campo.nome input { width: 100%; border: 0; background: none; padding: 0; outline: none; }
+@container sd (max-width: 759.98px) {
+  .secoes { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
+  .sd .secao { height: 48px; padding: 6px 10px; }
+}
+
 /* ---------- Conferência ---------- */
 .conferir-passou { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .conferir-topo .conferir-passou p { font-size: 14px; }

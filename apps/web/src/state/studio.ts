@@ -175,13 +175,17 @@ async function follow({ transport, actions, section, repeat }: TurnResponse): Pr
 /** Só o estúdio toca a música: uma resposta lenta pode chegar com a pessoa já na tela de gravações. */
 const inStudio = () => currentRoute() === "estudio";
 export async function play(): Promise<void> { if (inStudio()) await studioEngine().play(); }
+/** Leva a barra para uma volta da seção. Com uma seção se repetindo, a escolhida passa a ser ela. */
+export async function visit(section: string, nth = 0): Promise<void> { if (inStudio()) await studioEngine().goTo({ section, nth, start: 0 }); }
+/** Repete uma seção; nula, a música volta a tocar inteira. Não começa a tocar sozinha. */
+export async function repeatSection(id: string | null): Promise<void> { if (inStudio()) await studioEngine().repeat(id); }
 /** Vai para o começo de uma seção. `repeat` liga ou desliga a repetição; sem ele, ela fica como está. */
 export async function toSection(id: string | null, repeat?: boolean): Promise<void> {
   if (!inStudio() || !get().song.sections) return;
   const engine = studioEngine();
-  if (repeat === false) await engine.repeat(null);
-  if (id !== null && (repeat !== true || engine.only === id)) await engine.goTo({ section: id, nth: 0, start: 0 });
-  if (id !== null && repeat) await engine.repeat(id);
+  if (repeat === false) await repeatSection(null);
+  if (id !== null && (repeat !== true || engine.only === id)) await visit(id);
+  if (id !== null && repeat) await repeatSection(id);
 }
 export function pause(): void { currentEngine()?.pause(); }
 export async function restart(): Promise<void> {

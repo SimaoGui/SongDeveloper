@@ -21,17 +21,19 @@ export function Lane({ part }: { part: Part }) {
   const song = useStudio((s) => s.song);
   const waiting = useStudio((s) => s.waiting.has(part.id));
   const selected = useStudio((s) => s.selected === part.id);
+  const here = useStudio((s) => s.song.sections?.find((section) => section.id === s.section));
+  const out = here?.silent.includes(part.id) ?? false;
   const open = usePanel((s) => s.panel === "som") && selected;
   const drums = part.instrument === "drum_kit";
   const timbre = capital(TIMBRES[timbreOf(part)].label);
   const mix = (change: Record<string, unknown>) => void command("mix_part", { part_id: part.id, ...change });
 
   return (
-    <li className="faixa" data-escolhida={open ? "sim" : undefined} data-muda={isAudible(part, song) ? undefined : "sim"} data-espera={waiting ? "sim" : undefined}>
+    <li className="faixa" data-escolhida={open ? "sim" : undefined} data-muda={isAudible(part, song) && !out ? undefined : "sim"} data-espera={waiting && !out ? "sim" : undefined}>
       <div className="faixa-ficha">
         <div className="faixa-titulo">
           <button type="button" className="faixa-nome" aria-expanded={open} title="Abrir o som desta parte" onClick={() => toggleSound(part.id)}><Icon name={part.instrument} /><span>{capital(part.name)}</span></button>
-          <button type="button" className="faixa-timbre" aria-label={`Timbre de ${part.name}: ${timbre}. Trocar`} onClick={() => toggleSound(part.id)}><span>{waiting ? "Entra na próxima volta" : timbre}</span><Icon name="next" /></button>
+          <button type="button" className="faixa-timbre" aria-label={`Timbre de ${part.name}: ${timbre}. Trocar`} onClick={() => toggleSound(part.id)}><span>{out ? "Não toca aqui" : waiting ? "Entra na próxima volta" : timbre}</span><Icon name="next" /></button>
         </div>
         <button type="button" className="bt so-ic pequeno solo" aria-pressed={part.solo} aria-label={`Ouvir só ${part.name}`} title={part.solo ? "Voltar a ouvir todas" : "Ouvir só esta parte"} onClick={() => mix({ solo: !part.solo })}><Icon name="solo" /></button>
         <button type="button" className="bt so-ic pequeno" aria-pressed={part.muted} aria-label={`Silenciar ${part.name}`} title={part.muted ? "Voltar a ouvir" : "Silenciar"} onClick={() => mix({ muted: !part.muted })}><Icon name={part.muted ? "muted" : "sound"} /></button>

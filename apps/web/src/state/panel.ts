@@ -3,10 +3,10 @@ import { pickLaneNote } from "./note-edit.ts";
 import { select, useStudio } from "./studio.ts";
 import { useVoice } from "./voice-state.ts";
 
-export type PanelName = "som" | "pedidos" | "musica" | "ajustes";
+export type PanelName = "som" | "secao" | "pedidos" | "musica" | "ajustes";
 
-/** Um painel por vez. O do som mostra a parte escolhida (`selected`). */
-export const usePanel = create<{ panel: PanelName | null }>(() => ({ panel: null }));
+/** Um painel por vez. O do som mostra a parte escolhida (`selected`); o da seção, a que foi aberta (`section`). */
+export const usePanel = create<{ panel: PanelName | null; section: string | null }>(() => ({ panel: null, section: null }));
 export const closePanel = (): void => usePanel.setState({ panel: null });
 
 export function togglePanel(panel: PanelName): void {
@@ -22,8 +22,19 @@ export function toggleSound(partId: string): void {
   usePanel.setState({ panel: showing ? null : "som" });
 }
 
-// A parte aberta foi apagada, por aqui ou por um pedido.
-useStudio.subscribe(({ selected }) => { if (selected === null && usePanel.getState().panel === "som") closePanel(); });
+export const openSection = (section: string): void => usePanel.setState({ panel: "secao", section });
+/** Abre a seção para mudar o nome, o tamanho e quem toca nela. */
+export function toggleSection(id: string): void {
+  const { panel, section } = usePanel.getState();
+  pickLaneNote(null);
+  if (panel === "secao" && section === id) closePanel(); else openSection(id);
+}
+
+// A parte ou a seção aberta foi apagada, por aqui ou por um pedido.
+useStudio.subscribe(({ selected, song }) => {
+  const { panel, section } = usePanel.getState();
+  if ((selected === null && panel === "som") || (panel === "secao" && !song.sections?.some((s) => s.id === section))) closePanel();
+});
 // Cantar ocupa a tela inteira.
 useVoice.subscribe(({ step }, before) => {
   if (step === before.step || step !== "opening-song") return;

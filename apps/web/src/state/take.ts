@@ -148,12 +148,12 @@ export async function allSung(): Promise<void> {
 export async function placeTake(): Promise<void> {
   const { take } = get();
   if (!take || isEmptyCapture(take.capture)) return;
-  const { song } = useStudio.getState();
+  const { song, repeating } = useStudio.getState();
   const { capture, playAs: instrument } = take;
   const label = INSTRUMENT_LABELS[instrument], bars = phraseBars(take.heard.mode === "batida" ? capture.hits : capture.notes, loopBeats(song));
   const same = song.parts.filter((part) => part.instrument === instrument).length;
   const fixed = take.fit.help === "cantei" ? 0 : take.marks.filter((mark) => mark.changed).length;
-  const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}) };
+  const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}), ...(repeating ? { sections: [repeating] } : {}) };
   await placeCapture(args, capture, `O que eu cantei como ${label}`, fixed === 0 ? "" : ` Acertei ${fixed} que ${fixed === 1 ? "saiu" : "saíram"} do tom.`, () => discardTake(true));
 }
 
