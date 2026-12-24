@@ -65,7 +65,7 @@
 - A gravação começa no toque do botão, então dá para falar já na contagem. O que soa nela e não é fala fica de fora, como antes.
 - `Heard.talk` guarda os trechos. `voice.ts` corta a fala da gravação original e manda para o Helium junto com as notas (`request` e `capture`). Se um pedido já esperava o canto, os dois vão juntos, e `take.waiting` guarda o que esperava, para o caso de a pessoa descartar o canto.
 - Só fala, sem canto, vale como o botão Falar. Sem a chave do Gemini, a fala fica de fora e um aviso explica.
-- Quando a margem é pequena (`SURE`), o app mostra o canto e espera a pessoa. O botão "Era tudo canto" desfaz a separação sem gravar de novo.
+- O canto nunca segue sozinho: a conferência fica na tela, com tudo liberado, até a pessoa tocar em "Usar neste pedido". Antes o app enviava logo, e as opções travavam e sumiam durante a resposta do Helium. O botão "Era tudo canto" desfaz a separação sem gravar de novo.
 - Em uma música vazia, a melodia que vem depois da fala vai para o tempo 1. Com outras partes, ela fica onde foi cantada.
 - Medida em gravações montadas com fala em português e canto de pessoas que não participaram do treino nem do ajuste:
 

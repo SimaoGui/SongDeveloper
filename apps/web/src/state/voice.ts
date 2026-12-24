@@ -1,5 +1,5 @@
 import { isAudible, loopBeats, secondsToBeats, type Song } from "@songdev/core";
-import { LIVE_FRAME_SIZE, livePitch, SURE, type Rnnoise } from "@songdev/listen";
+import { LIVE_FRAME_SIZE, livePitch, type Rnnoise } from "@songdev/listen";
 import { errorText } from "../api/client.ts";
 import { Sequence, SlidingWindow } from "../mic/blocks.ts";
 import { MicError } from "../mic/errors.ts";
@@ -13,8 +13,8 @@ import { currentEngine, openMicrophone, restMicrophone, studioEngine, voiceDelay
 import { ask } from "./request.ts";
 import { useSettings } from "./settings.ts";
 import { commandsDone, dismissNotice, needsKey, showNotice, useStudio, type Ask } from "./studio.ts";
-import { hearTake, hushTake, measure, previewTake, takePastLoop, waitingRequest } from "./take.ts";
-import { isEmptyCapture, isTurn, nextTurn, useVoice, type SungTake } from "./voice-state.ts";
+import { hearTake, hushTake, measure, previewTake, waitingRequest } from "./take.ts";
+import { isTurn, nextTurn, useVoice, type SungTake } from "./voice-state.ts";
 
 const set = useVoice.setState;
 const get = useVoice.getState;
@@ -212,12 +212,8 @@ export async function finishSinging(): Promise<void> {
   // Só fala: vale como o botão Falar.
   if (spoken && !measured.heard.talk?.sung) { set({ step: "idle" }); await ask(spoken); return; }
   set({ step: "idle", take: measured, picked: null, ...(spoken ? { request: spoken } : {}) });
-  if (!measured || isEmptyCapture(measured.capture)) return;
-  const { request } = get();
-  // Se sobrou canto para fora do loop, ou se não é certo que havia fala, a pessoa decide antes de o pedido seguir.
-  const sure = !spoken || measured.heard.talk!.margin >= SURE;
-  if (request && sure && !takePastLoop(measured)?.bars) await ask(request);
-  else hearTake();
+  // Mesmo com um pedido à espera, o canto só segue quando a pessoa confirma: antes ela ouve, corrige e escolhe a versão.
+  hearTake();
 }
 
 /** O que a pessoa pediu falando, na mesma gravação do canto, junto com o que já esperava por ele. Sem a chave do Gemini a fala não serve, e um aviso explica. */
