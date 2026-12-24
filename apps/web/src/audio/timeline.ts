@@ -1,7 +1,7 @@
-import { BEATS_PER_BAR, loopBeats, pitchToMidi, type DrumId, type Part, type Song } from "@songdev/core";
+import { BEATS_PER_BAR, loopBeats, pitchToMidi, songTurns, type DrumId, type Part, type Song, type Turn } from "@songdev/core";
 
 /**
- * Matemática do loop, sem Web Audio.
+ * Matemática do loop e das seções, sem Web Audio.
  * Cada horário sai de uma âncora (instante, batida, bpm). Nada é somado volta a volta,
  * então o erro não cresce com o tempo.
  */
@@ -14,14 +14,19 @@ export interface PartEvent {
   /** Quantas batidas da mesma peça vieram antes no loop. */
   nth: number;
 }
-export interface LoopContent { beats: number; lanes: ReadonlyMap<string, readonly PartEvent[]> }
+export interface LoopContent {
+  beats: number;
+  lanes: ReadonlyMap<string, readonly PartEvent[]>;
+  /** As voltas, na ordem em que tocam. Depois da última, vem a primeira. */
+  turns: readonly Turn[];
+}
 
 export interface ScheduledEvent extends PartEvent { partId: string; time: number; seconds: number }
 export interface Click { time: number; accent: boolean; countIn: boolean }
 export interface Batch { events: ScheduledEvent[]; clicks: Click[] }
 
-/** Onde o loop está. beat é negativo durante a contagem de entrada. */
-export interface Position { beat: number; loopBeats: number; pass: number }
+/** Onde o loop está. beat é negativo durante a contagem de entrada. `turn` diz em que ponto da música esta volta fica. */
+export interface Position { beat: number; loopBeats: number; pass: number; turn: Turn }
 
 function partEvents(part: Pick<Part, "notes" | "hits">): PartEvent[] {
   const played = new Map<DrumId, number>();
@@ -35,12 +40,32 @@ function partEvents(part: Pick<Part, "notes" | "hits">): PartEvent[] {
   ].sort((a, b) => a.startBeat - b.startBeat);
 }
 
-export function loopContent(song: Song): LoopContent {
-  const beats = loopBeats(song);
-  return { beats, lanes: new Map(song.parts.map((p) => [p.id, partEvents(p).filter((e) => e.startBeat < beats)])) };
+/** Tocar uma seção só. `whole`: em voltas inteiras do loop, mesmo que a seção acabe antes; quem canta precisa delas. */
+export interface Only { section: string | null; whole?: boolean }
+
+export function loopContent(song: Song, only?: Only | null): LoopContent {
+  const beats = loopBeats(song), all = songTurns(song);
+  const own = only ? all.filter((turn) => turn.section === only.section) : [];
+  const turns = own.length === 0 ? all : only!.whole ? [{ ...own[0]!, beats }] : own;
+  return { beats, turns, lanes: new Map(song.parts.map((p) => [p.id, partEvents(p).filter((e) => e.startBeat < beats)])) };
 }
 
-interface Pass { start: number; beats: number; index: number }
+/** A mesma volta depois de uma mudança nas seções. Se a seção encolheu, é a última dela; se saiu, o começo da que tomou o lugar. */
+export function sameTurn(turns: readonly Turn[], { section, nth, start }: Pick<Turn, "section" | "nth" | "start">): { index: number; exact: boolean } {
+  const exact = turns.findIndex((turn) => turn.section === section && turn.nth === nth);
+  if (exact >= 0) return { index: exact, exact: true };
+  const last = turns.findLastIndex((turn) => turn.section === section);
+  if (last >= 0) return { index: last, exact: false };
+  const there = Math.max(0, turns.findLastIndex((turn) => turn.start <= start));
+  return { index: Math.max(0, there - turns[there]!.nth), exact: false };
+}
+function turnAfter(turns: readonly Turn[], turn: Turn): Turn {
+  const { index } = sameTurn(turns, turn);
+  // De uma seção que não existe mais, ou que não está tocando, vai para a que ficou no lugar dela.
+  return turns[index]!.section === turn.section ? turns[(index + 1) % turns.length]! : turns[index]!;
+}
+
+interface Pass { start: number; beats: number; index: number; turn: Turn }
 const KEEP = 16;
 /** Quem começa no meio de uma nota ouve o resto dela, a menos que falte só isto, em batidas. */
 const SHORTEST_REST = 0.25;
@@ -55,26 +80,28 @@ export class Timeline {
   /** De onde a música começou, até as notas que já vinham soando ali entrarem. */
   #joinAt: number | null;
 
-  constructor(start: Tempo, content: LoopContent) {
+  /** `turn`: em que volta começar. */
+  constructor(start: Tempo, content: LoopContent, turn: Turn = content.turns[0]!) {
     this.#tempos = [start];
     this.#content = content;
     this.#cursor = start.beat;
     this.#joinAt = start.beat > 0 ? start.beat : null;
-    this.#passes = [{ start: 0, beats: content.beats, index: 0 }];
+    this.#passes = [{ start: 0, beats: turn.beats, index: 0, turn }];
   }
 
   get #tempo(): Tempo { return this.#tempos.at(-1)!; }
   get #pass(): Pass { return this.#passes.at(-1)!; }
   get hasPending(): boolean { return this.#next !== null; }
 
-  /** As notas novas entram no começo da próxima volta. */
+  /** As notas novas entram no começo da próxima volta. Quem toca nesta seção muda já. */
   queue(content: LoopContent): void {
     this.#next = content;
-    const pass = this.#pass;
-    if (content.beats >= pass.beats) return;
+    const pass = this.#pass, same = sameTurn(content.turns, pass.turn), next = content.turns[same.index]!;
+    const turn = next.section === pass.turn.section ? { ...pass.turn, silent: next.silent } : pass.turn;
     // Um loop encurtado não espera a volta antiga inteira: a virada é no próximo múltiplo do tamanho novo.
-    const beats = Math.max(1, Math.ceil((this.#cursor - pass.start) / content.beats)) * content.beats;
-    if (beats < pass.beats) this.#passes = [...this.#passes.slice(0, -1), { ...pass, beats }];
+    const length = same.exact ? next.beats : content.beats;
+    const beats = length >= pass.beats ? pass.beats : Math.min(pass.beats, Math.max(1, Math.ceil((this.#cursor - pass.start) / length)) * length);
+    this.#passes = [...this.#passes.slice(0, -1), { ...pass, beats, turn }];
   }
 
   /** Troca as notas de uma parte já nesta volta. Vale para o que ainda não foi agendado. */
@@ -110,8 +137,12 @@ export class Timeline {
       const to = Math.min(end, countIn ? 0 : passEnd);
       if (!countIn) {
         for (const [partId, events] of this.#content.lanes) {
-          for (const event of events) {
-            const beat = pass.start + event.startBeat;
+          if (pass.turn.silent.includes(partId)) continue;
+          for (const loopEvent of events) {
+            const beat = pass.start + loopEvent.startBeat;
+            if (beat >= passEnd) continue;
+            // Uma seção pode acabar no meio do loop, e a nota acaba com ela.
+            const event = loopEvent.midi === null ? loopEvent : { ...loopEvent, beats: Math.min(loopEvent.beats, passEnd - beat) };
             if (from === this.#joinAt) {
               const left = beat + event.beats - from;
               if (beat < from && event.midi !== null && left >= SHORTEST_REST) batch.events.push({ ...event, partId, time: timeAt(tempo, from), beats: left, seconds: (left * 60) / tempo.bpm });
@@ -136,7 +167,11 @@ export class Timeline {
 
   #nextPass(start: number): void {
     if (this.#next) { this.#content = this.#next; this.#next = null; }
-    this.#passes = [...this.#passes, { start, beats: this.#content.beats, index: this.#pass.index + 1 }].slice(-KEEP);
+    this.#passes = [...this.#passes, this.#after(this.#pass, start)].slice(-KEEP);
+  }
+  #after({ turn: last, index }: Pass, start: number): Pass {
+    const turn = turnAfter(this.#content.turns, last);
+    return { start, beats: turn.beats, index: index + 1, turn };
   }
 
   /** Batida contada desde o começo, sem voltar a zero. */
@@ -151,12 +186,12 @@ export class Timeline {
 
   positionAt(time: number): Position {
     const beat = this.absoluteBeatAt(time);
-    const pass = this.#passes.findLast((p) => p.start <= beat) ?? this.#passes[0]!;
+    let pass = this.#passes.findLast((p) => p.start <= beat) ?? this.#passes[0]!;
     const inside = beat - pass.start;
     // Uma volta tão antiga que já não está guardada: ela tinha o tamanho da primeira que sobrou.
-    if (inside < 0 && beat >= 0) return { beat: ((inside % pass.beats) + pass.beats) % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats) };
+    if (inside < 0 && beat >= 0) return { beat: ((inside % pass.beats) + pass.beats) % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats), turn: pass.turn };
     // Entre dois avanços a volta seguinte ainda pode não existir.
-    if (inside < pass.beats) return { beat: inside, loopBeats: pass.beats, pass: pass.index };
-    return { beat: inside % pass.beats, loopBeats: pass.beats, pass: pass.index + Math.floor(inside / pass.beats) };
+    while (beat - pass.start >= pass.beats) pass = this.#after(pass, pass.start + pass.beats);
+    return { beat: beat - pass.start, loopBeats: pass.beats, pass: pass.index, turn: pass.turn };
   }
 }

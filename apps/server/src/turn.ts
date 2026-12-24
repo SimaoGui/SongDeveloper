@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  applyCommand, BPM_RANGE, commit, isSongCommand, parseCommand, redo, undo,
+  applyCommand, BPM_RANGE, commit, inSections, isSongCommand, parseCommand, redo, undo,
   type ActionResult, type ApplyResult, type Capture, type Command, type ParsedCommand,
   type Song, type SongHistory, type SongView, type TurnRequest, type TurnResponse,
   type CaptureKind, type CommandRequest,
@@ -31,6 +31,8 @@ interface Outcome {
   history: SongHistory;
   results: StepResult[];
   transport?: TurnResponse["transport"];
+  section?: string;
+  repeat?: boolean;
   question?: string;
   needsCapture?: CaptureKind;
 }
@@ -67,6 +69,7 @@ const waitsForSinging = ({ parsed }: Step): boolean => parsed.ok && parsed.comma
  * As mudanças ficam juntas e viram uma única versão no fim.
  */
 function perform(start: SongHistory, steps: readonly Step[], capture: Capture | undefined, reservedIds: Set<string>): Outcome {
+  const seen = start.present;
   // Falta o canto. A tela reenvia o pedido inteiro com ele, então o que entrasse agora entraria duas vezes.
   const question = steps.find(waitsForSinging);
   if (question && steps.length > 1) return perform(start, [question], capture, reservedIds);
@@ -90,8 +93,12 @@ function perform(start: SongHistory, steps: readonly Step[], capture: Capture | 
       return result;
     }
     if (command.tool === "transport") {
-      outcome.transport = command.args.action;
-      return { ok: true, song, message: TRANSPORT_MESSAGES[command.args.action] };
+      const { action, section_id: section, repeat } = command.args;
+      if (section !== undefined && !song.sections?.some((s) => s.id === section)) return { ok: false, error: song.sections ? `não achei a seção "${section}"` : "a música ainda não tem seções" };
+      outcome.transport = action;
+      if (section !== undefined) outcome.section = section;
+      if (repeat !== undefined && song.sections) outcome.repeat = repeat;
+      return { ok: true, song, message: describeTransport(song, action, section, repeat) };
     }
     if (command.tool === "ask_user") {
       outcome.question ??= command.args.question;
@@ -118,6 +125,7 @@ function perform(start: SongHistory, steps: readonly Step[], capture: Capture | 
       command = { ...command, args: { ...command.args, part_id: ownId } } as Command;
       args = command.args;
     }
+    if (created.size > 0) command = withOwnParts(command, seen, created);
     const result = run(step, command);
     if (result.ok) {
       song = result.song;
@@ -128,6 +136,20 @@ function perform(start: SongHistory, steps: readonly Step[], capture: Capture | 
   }
   outcome.history = commit(history, song);
   return outcome;
+}
+
+/** As listas de quem toca em cada seção também citam as partes pelo id que a IA esperava. */
+function withOwnParts(command: Command, seen: Song, created: ReadonlyMap<string, string>): Command {
+  const own = (id: string) => (seen.parts.some((p) => p.id === id) ? id : created.get(id) ?? id);
+  if (command.tool === "set_sections") return { ...command, args: { sections: command.args.sections.map((s) => (s.parts ? { ...s, parts: s.parts.map(own) } : s)) } };
+  if (command.tool === "edit_section" && command.args.parts) return { ...command, args: { ...command.args, parts: command.args.parts.map(own) } };
+  return command;
+}
+
+function describeTransport(song: Song, action: keyof typeof TRANSPORT_MESSAGES, section: string | undefined, repeat: boolean | undefined): string {
+  if (action === "pause") return TRANSPORT_MESSAGES.pause;
+  if (section !== undefined) return repeat ? `Repetindo só ${inSections(song.sections!, [section]).replace(/^n/, "")}.` : `Tocando a partir d${inSections(song.sections!, [section]).slice(1)}.`;
+  return repeat === false && song.sections ? "Tocando a música inteira." : TRANSPORT_MESSAGES[action];
 }
 
 /** O detalhe da validação vem em inglês e só interessa à IA. */
@@ -189,6 +211,8 @@ export async function runTurn({ brain, store, log = console.error }: TurnDeps, r
       ...view,
       actions: outcome.results.map((r) => r.action),
       transport: outcome.transport,
+      section: outcome.section,
+      repeat: outcome.repeat,
       question,
       needsCapture: outcome.needsCapture,
       say: summarize(outcome, question, answer),
@@ -236,6 +260,8 @@ export async function runCommand({ brain, store }: TurnDeps, request: CommandReq
     ...view,
     actions: [action],
     transport: outcome.transport,
+    section: outcome.section,
+    repeat: outcome.repeat,
     question: outcome.question,
     needsCapture: outcome.needsCapture,
     say: action.message,

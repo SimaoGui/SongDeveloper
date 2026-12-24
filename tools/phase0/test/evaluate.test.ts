@@ -70,9 +70,9 @@ describe("pedidos em sequência", () => {
   it("estima o custo pelo tamanho real do prompt, das funções e da música", async () => {
     const server = await import("@songdev/server");
     const real = estimate(server, requests);
-    // Uma revisão independente contou de 5.400 a 6.200 tokens antes do áudio. A folga é para o prompt poder mudar.
+    // A folga é para o prompt poder mudar. Cada pedido paga por ele: antes de passar disto, vale enxugar.
     expect(real.inputTokens).toBeGreaterThan(5000);
-    expect(real.inputTokens).toBeLessThan(9000);
+    expect(real.inputTokens).toBeLessThan(11_500);
     expect(real.usd).toBeCloseTo(40 * (real.inputTokens * 1.5e-6 + real.outputTokens * 7.5e-6));
     const longer = estimate({ ...server, SYSTEM_PROMPT: server.SYSTEM_PROMPT.repeat(2) }, requests);
     expect(longer.inputTokens).toBeGreaterThan(real.inputTokens + 2500);
@@ -177,7 +177,7 @@ describe("linha de comando", () => {
     const log: string[] = [];
     const bodies: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,02[\s\S]*[5-8]\.\d00 tokens de entrada/);
+      expect(log[0]).toMatch(/1 chamadas? ao Helium[\s\S]*US\$ 0,02[\s\S]*\d\.\d00 tokens de entrada/);
       bodies.push(await new Request(input, init).text());
       return new Response(JSON.stringify({
         candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "set_song", args: { bpm: 120 } } }, { functionCall: { name: "mix_part", args: { part_id: "teclado-base", muted: true } } }] }, finishReason: "STOP" }],

@@ -4,6 +4,7 @@ import {
   BEATS_PER_BAR, INSTRUMENT_LABELS, MAX_EVENTS_PER_PART, MAX_PARTS, emptySong, loopBeats,
   type Hit, type Note, type Part, type Song, type VoiceLine,
 } from "./song.ts";
+import { editSection, forgetPart, placeNew, placePart, setSections } from "./sections.ts";
 import { TIMBRES, timbreOf } from "./timbres.ts";
 
 /** O que a pessoa acabou de cantar ou bater com a boca, já em batidas do loop. */
@@ -198,8 +199,12 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
     const label = a.timbre ? TIMBRES[a.timbre].name : INSTRUMENT_LABELS[a.instrument];
     const kind = plain(a.name).includes(plain(label)) ? "" : ` (${label})`;
     const tuned = followSinging(song, null, a.pattern === "as_is" ? part.notes : fitNotes(ctx.capture?.notes ?? [], total), part.source, ctx.capture?.key);
-    return done({ ...tuned.song, parts: [...song.parts, part] }, `Adicionei ${a.name}${kind} com ${describeEvents(part)}.${tuned.message}`);
+    const placed = placeNew({ ...tuned.song, parts: [...song.parts, part] }, part.id, a.sections);
+    if (typeof placed === "string") return fail(placed);
+    return done(placed.song, `Adicionei ${a.name}${kind} com ${describeEvents(part)}.${placed.message}${tuned.message}`);
   }
+  if (command.tool === "set_sections") return setSections(song, command.args);
+  if (command.tool === "edit_section") return editSection(song, command.args);
 
   if (command.tool === "set_song") {
     const { bpm, key, loop_bars } = command.args;
@@ -232,7 +237,7 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
 
   switch (command.tool) {
     case "remove_part": {
-      const next = { ...song, parts: song.parts.filter((p) => p.id !== id) };
+      const next = { ...forgetPart(song, id), parts: song.parts.filter((p) => p.id !== id) };
       // Sem nenhuma nota, o tom que o canto definiu não vale mais: o próximo canto escolhe de novo.
       if (song.keySung && next.parts.every((p) => p.notes.length === 0)) Object.assign(next, { key: emptySong().key, keySet: undefined, keySung: undefined });
       return done(next, `Removi ${part.name}.`);
@@ -252,6 +257,8 @@ export function applyCommand(song: Song, command: SongCommand, ctx: ApplyContext
       if ((next === "drum_kit") !== (part.instrument === "drum_kit")) return fail("não dá para trocar entre bateria e instrumento com notas");
       return update({ instrument: next, timbre }, `${capital(part.name)} agora toca com ${TIMBRES[timbreOf({ instrument: next, timbre })].name}.`);
     }
+
+    case "place_part": return placePart(song, part, command.args);
 
     case "mix_part": {
       const a = command.args;

@@ -62,7 +62,7 @@ export function hearTake(): void {
   const { take } = get();
   if (!take || !engine) return;
   previewTake();
-  if (!engine.playing && !isEmptyCapture(take.capture)) void engine.play({ from: 0 });
+  if (!engine.playing && !isEmptyCapture(take.capture)) void engine.play({ from: 0, rehearse: true });
 }
 
 /** O botão Ouvir volta ao começo: quem clica quer ouvir agora, e não quando a volta chegar lá. */
@@ -71,7 +71,7 @@ export function replayTake(): void {
   const engine = currentEngine();
   if (!take || !engine || isEmptyCapture(take.capture)) return;
   previewTake();
-  if (take.listenTo === "voz") void playVoice(engine, take); else void engine.play({ from: 0 });
+  if (take.listenTo === "voz") void playVoice(engine, take); else void engine.play({ from: 0, rehearse: true });
 }
 export function silenceTake(): void { stopVoice(); pause(); }
 

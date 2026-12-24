@@ -12,7 +12,7 @@ const PORT = 5193;
 
 /** Roda na página, com os módulos do app. Devolve a altura de cada ponto, de -1 a 1. */
 async function draw(points) {
-  const { renderLoop } = await import("/src/audio/render.ts");
+  const { renderSong } = await import("/src/audio/render.ts");
   const { TIMBRES } = await import("/@fs" + location.hash.slice(1));
   const RATE = 48_000, SECONDS = 1.6, CYCLES = 6, HARMONICS = 5;
   const base = { id: "a", name: "a", source: "escrita", volumeDb: 0, muted: false, solo: false, darkness: 0, reverb: 0, echo: 0 };
@@ -21,7 +21,7 @@ async function draw(points) {
   for (const [timbre, { instrument }] of Object.entries(TIMBRES)) {
     if (instrument === "drum_kit") {
       const hits = ["kick", "hihat_closed", "snare", "hihat_open"].map((drum, i) => ({ drum, startBeat: i * 0.75, velocity: 0.9 }));
-      const sound = (await renderLoop(song({ instrument, timbre, hits }), RATE)).getChannelData(0).subarray(0, RATE * SECONDS);
+      const sound = (await renderSong(song({ instrument, timbre, hits }), RATE)).getChannelData(0).subarray(0, RATE * SECONDS);
       const size = Math.floor(sound.length / points);
       // Batidas não têm altura: aqui vale o volume, para cima e para baixo.
       const peaks = Array.from({ length: points }, (_, i) => sound.subarray(i * size, (i + 1) * size).reduce((m, x) => Math.max(m, Math.abs(x)), 0));
@@ -30,7 +30,7 @@ async function draw(points) {
       continue;
     }
     const low = instrument.startsWith("bass"), pitch = low ? "A1" : "A3", hz = low ? 55 : 220;
-    const sound = (await renderLoop(song({ instrument, timbre, notes: [{ pitch, startBeat: 0, beats: 2.4, velocity: 0.85 }] }), RATE)).getChannelData(0);
+    const sound = (await renderSong(song({ instrument, timbre, notes: [{ pitch, startBeat: 0, beats: 2.4, velocity: 0.85 }] }), RATE)).getChannelData(0);
     const period = RATE / hz, size = Math.round(period * (low ? 2 : 6));
     // Um ciclo do meio da nota, começando onde a onda sobe, dá a forma; o volume ao longo do tempo dá o contorno.
     let start = Math.round(RATE * 0.12);

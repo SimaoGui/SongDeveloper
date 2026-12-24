@@ -52,6 +52,25 @@ describe("pedido da pessoa", () => {
     expect(plain.needsCapture).toBeUndefined();
   });
 
+  it("cria as seções e a parte que toca só em uma delas no mesmo pedido", async () => {
+    const store = await openStore();
+    const brain = fakeBrain({ calls: [
+      bass(),
+      call("set_sections", { sections: [{ name: "Verso", bars: 8, parts: ["baixo"] }, { name: "Refrão", bars: 8 }] }),
+      call("add_part", { name: "coral", instrument: "voices", events_from: "written", notes: [{ pitch: "A3", startBeat: 0, beats: 4 }], sections: ["refrao"] }),
+      call("transport", { action: "play", section_id: "refrao", repeat: true }),
+    ] });
+    // Outro pedido ficou com o nome "baixo": a lista de quem toca acompanha o id de verdade.
+    store.reservedIds.add("baixo");
+    const r = await runTurn({ brain, store }, { text: "x", context });
+    expect(r.actions.every((a) => a.ok)).toBe(true);
+    expect(r.song.parts.map((p) => p.id)).toEqual(["baixo-2", "coral"]);
+    expect(r.song.sections).toMatchObject([{ id: "verso", silent: ["coral"] }, { id: "refrao", silent: [] }]);
+    expect(r).toMatchObject({ transport: "play", section: "refrao", repeat: true });
+    const lost = await runCommand({ brain, store }, call("transport", { action: "play", section_id: "ponte" })).catch((e: Error) => e.message);
+    expect(lost).toContain("Não achei a seção");
+  });
+
   it("devolve o texto do modelo ou uma pergunta padrão quando nada foi chamado", async () => {
     const store = await openStore();
     const brain = fakeBrain({ text: "Está em Lá menor." }, {});

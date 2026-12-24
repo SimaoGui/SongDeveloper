@@ -101,7 +101,7 @@ describe("comandos", () => {
   });
   it("gera declarações para o Gemini em JSON puro", () => {
     const tools = toolDeclarations();
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(13);
     expect(JSON.parse(JSON.stringify(tools))).toEqual(tools);
     const add = tools.find((t) => t.name === "add_part")!.parametersJsonSchema as { required: string[] };
     expect(add.required).toEqual(["name", "instrument", "events_from"]);

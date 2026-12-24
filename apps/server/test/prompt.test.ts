@@ -36,7 +36,7 @@ describe("instruções do Helium", () => {
   });
 
   it("cita só funções que existem", () => {
-    const cited = SYSTEM_PROMPT.match(/\b(?:add_part|replace_part_events|edit_notes|set_instrument|mix_part|remove_part|set_song|transport|history|ask_user|export_project|finish_with_lyria)\b/g)!;
+    const cited = SYSTEM_PROMPT.match(/\b(?:add_part|replace_part_events|edit_notes|set_instrument|mix_part|remove_part|set_song|transport|history|ask_user|set_sections|edit_section|place_part|export_project|finish_with_lyria)\b/g)!;
     for (const name of cited) expect(TOOL_NAMES).toContain(name);
   });
 });
@@ -52,6 +52,15 @@ describe("mensagem do pedido", () => {
     expect(text).toContain('"pitches_by_bar":["A","-","-","-"]');
     expect(text).toContain('{"playing":true,"playhead_beat":1.23,"selected_part":"baixo"}');
     expect(text).toContain("E4 (331.0 Hz)");
+  });
+
+  it("mostra as seções, quem toca em cada uma e onde a pessoa está", () => {
+    const divided = songWith([call("set_sections", { sections: [{ name: "Verso", bars: 8, parts: ["baixo"] }, { name: "Refrão", bars: 8 }] })], song);
+    const text = buildUserMessage({ song: divided, text: "x", context: { ...context, sectionId: "refrao", repeating: true } });
+    expect(text).toContain('"length":"0:35","sections":[{"id":"verso","name":"Verso","bars":8,"parts":["baixo"]},{"id":"refrao","name":"Refrão","bars":8,"parts":["baixo","bateria"]}]');
+    expect(text).toContain('"section":"refrao","repeating":true');
+    const loop = buildUserMessage({ song, text: "x", context: { ...context, sectionId: "refrao" } });
+    expect(loop).not.toMatch(/"sections"|"section"/);
   });
 
   it("mostra se o tom foi escolhido, as partes que repetem e o tamanho da frase cantada", () => {

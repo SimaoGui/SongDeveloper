@@ -26,13 +26,17 @@ interface StudioState extends SongView {
   playing: boolean;
   metronome: boolean;
   waiting: ReadonlySet<string>;
+  /** Seção em que a barra de tocar está. */
+  section: string | null;
+  /** Seção que se repete. Nula, a música toca inteira. */
+  repeating: string | null;
   notice: string | null;
   selected: string | null;
 }
 
 export const useStudio = create<StudioState>(() => ({
   song: emptySong(), revision: 0, canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
-  playing: false, metronome: false, waiting: new Set(), notice: null, selected: null,
+  playing: false, metronome: false, waiting: new Set(), section: null, repeating: null, notice: null, selected: null,
 }));
 const set = useStudio.setState;
 const get = useStudio.getState;
@@ -40,7 +44,7 @@ const get = useStudio.getState;
 whenEngineStarts((engine) => {
   engine.setSong(get().song);
   engine.metronome = get().metronome;
-  engine.subscribe(() => set({ playing: engine.playing, waiting: engine.pending }));
+  engine.subscribe(() => set({ playing: engine.playing, waiting: engine.pending, repeating: engine.only }));
 });
 
 /**
@@ -119,15 +123,14 @@ export interface Ask { text?: string | undefined; audio?: TurnRequest["audio"] }
 /** Envia um pedido em texto ou fala, com o canto se houver. `received` roda antes de a música tocar. Devolve null em caso de erro. */
 export async function askTurn(ask: Ask, capture?: Capture, received?: (response: TurnResponse) => void): Promise<TurnResponse | null> {
   const engine = currentEngine();
-  const position = engine?.position();
-  const { selected } = get();
+  const { selected, song, section, repeating } = get();
   set({ thinking: true });
   dismissNotice();
   const base = { asked: ask.text ?? null, sang: capture !== undefined };
   try {
     const response = await api.turn({
       ...(ask.text ? { text: ask.text } : {}), ...(ask.audio ? { audio: ask.audio } : {}), ...(capture ? { capture } : {}),
-      context: { playing: get().playing, positionBeat: Math.max(0, position?.beat ?? 0), ...(selected ? { selectedPartId: selected } : {}) },
+      context: { playing: get().playing, positionBeat: Math.max(0, engine?.position()?.beat ?? 0), ...(selected ? { selectedPartId: selected } : {}), ...(song.sections && section ? { sectionId: section, repeating: repeating !== null } : {}) },
     });
     receive(response);
     note({
@@ -161,7 +164,8 @@ export async function placeCapture(args: Record<string, unknown>, capture: Captu
 }
 
 /** Depois de criar uma parte, a música toca sozinha: é para ouvir o que entrou. */
-async function follow({ transport, actions }: TurnResponse): Promise<void> {
+async function follow({ transport, actions, section, repeat }: TurnResponse): Promise<void> {
+  if (section !== undefined || repeat !== undefined) await toSection(section ?? get().section, repeat);
   const created = actions.some((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
   if (transport === "pause") pause();
   else if (transport === "restart") await restart();
@@ -171,6 +175,14 @@ async function follow({ transport, actions }: TurnResponse): Promise<void> {
 /** Só o estúdio toca a música: uma resposta lenta pode chegar com a pessoa já na tela de gravações. */
 const inStudio = () => currentRoute() === "estudio";
 export async function play(): Promise<void> { if (inStudio()) await studioEngine().play(); }
+/** Vai para o começo de uma seção. `repeat` liga ou desliga a repetição; sem ele, ela fica como está. */
+export async function toSection(id: string | null, repeat?: boolean): Promise<void> {
+  if (!inStudio() || !get().song.sections) return;
+  const engine = studioEngine();
+  if (repeat === false) await engine.repeat(null);
+  if (id !== null && (repeat !== true || engine.only === id)) await engine.goTo({ section: id, nth: 0, start: 0 });
+  if (id !== null && repeat) await engine.repeat(id);
+}
 export function pause(): void { currentEngine()?.pause(); }
 export async function restart(): Promise<void> {
   if (!inStudio()) return;

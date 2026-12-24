@@ -123,11 +123,12 @@ export async function startSinging(): Promise<void> {
     const { denoise, singMode } = useSettings.getState();
     const [mic, rnnoise] = await Promise.all([openMicrophone(), denoise && singMode === "melodia" ? loadRnnoise() : null, commandsDone()]);
     if (!isTurn(turn)) { restMicrophone(); return; }
-    const wasPlaying = engine.playing;
+    // Se alguma seção acaba no meio do loop, cantar por cima da música perderia a conta das voltas.
+    const wasPlaying = engine.playing && engine.steady;
     engine.guide = !hasDrums(useStudio.getState().song);
     engine.duck("singing");
     startedMusic = !wasPlaying;
-    if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS });
+    if (!wasPlaying) await engine.play({ countIn: COUNT_IN_BEATS, rehearse: true });
     if (!isTurn(turn)) return;
     // A contagem também é gravada: dá para falar o pedido durante ela. O que não for fala nem canto sai depois.
     const startedAt = mic.ctx.currentTime;
