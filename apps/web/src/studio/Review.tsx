@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fitToLoop, type Fitted, type Help } from "../mic/analyse.ts";
 import { formatHz, noteName } from "../mic/pitch-text.ts";
 import { useStudio } from "../state/studio.ts";
-import { deletePicked, extendLoop, joinRepeats, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
+import { allSung, deletePicked, extendLoop, joinRepeats, listenTo, pickNote, playAs, remeasure, replayTake, setHelp, setPicked, setStrength, shiftPicked, silenceTake, startOnOne, takePastLoop, undoCorrections } from "../state/take.ts";
 import { useVoice, type SungTake } from "../state/voice-state.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/icons.tsx";
@@ -24,7 +24,7 @@ const FIRMNESS = [
   { name: "Médio", value: 0.75, tip: "Puxa para o tempo sem endurecer." },
   { name: "Firme", value: 1, tip: "Coloca cada batida bem no tempo." },
 ];
-const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "pluck", "synth_lead", "synth_pad", "strings", "bass_electric"];
+const TONES: readonly InstrumentId[] = ["electric_piano", "piano", "organ", "pluck", "strings", "voices", "flute", "saxophone", "brass", "synth_lead", "synth_pad", "bass_electric"];
 
 /** Depois de cantar: conferir, corrigir notas e escolher com que som tocar. */
 export function Review({ take }: { take: SungTake }) {
@@ -40,7 +40,7 @@ export function Review({ take }: { take: SungTake }) {
   return (
     <section className="conferir" aria-label="O que você cantou">
       <div className="conferir-topo">
-        <div><h1>Entendi assim</h1><Summary take={take} /><Laps take={take} busy={busy} /><PastLoop take={take} busy={busy} /></div>
+        <div><h1>Entendi assim</h1><Summary take={take} /><Spoke take={take} busy={busy} /><Laps take={take} busy={busy} /><PastLoop take={take} busy={busy} /></div>
         <Listen take={take} busy={busy} />
       </div>
       <div className="rolagem">{beat ? <BeatStaff take={take} /> : <MelodyStaff take={take} picked={picked} />}</div>
@@ -77,6 +77,19 @@ function Summary({ take: { capture, fit, marks, heard } }: { take: SungTake }) {
       {count(capture.notes.length, "nota", "notas")}{fit.key && ` em ${shortKey(fit.key)}`}.{" "}
       <b>{changed > 0 ? `Mudei ${changed} que ${changed === 1 ? "saiu" : "saíram"} do tom.` : fit.help === "cantei" ? "Do jeito que você cantou." : ""}</b>
     </p>
+  );
+}
+
+/** Falou e cantou na mesma gravação: diz o que virou pedido, e deixa voltar atrás se era tudo canto. */
+function Spoke({ take, busy }: { take: SungTake; busy: boolean }) {
+  const asked = useVoice((s) => s.request !== take.waiting), { talk } = take.heard;
+  if (!talk) return null;
+  const where = talk.spoken.length > 1 ? "antes e depois do canto" : talk.spoken[0]![0] === 0 ? "antes do canto" : "depois do canto";
+  return (
+    <div className="conferir-passou">
+      <p role="status">{asked ? `O que você falou ${where} vai junto como pedido.` : `Deixei de fora o que você falou ${where}.`}</p>
+      <Button className="bt cheio pequeno" off={busy} onClick={() => void allSung()}>Era tudo canto</Button>
+    </div>
   );
 }
 

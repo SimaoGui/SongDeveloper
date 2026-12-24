@@ -1,7 +1,10 @@
-import { TIMBRES, type DrumId, type TimbreId } from "@songdev/core";
+import { DRUMS, TIMBRES, type DrumId, type TimbreId } from "@songdev/core";
 import { biquad, finish, make, noise, reverberate, TAU, type Samples } from "./dsp.ts";
 
-/** As baterias, calculadas amostra a amostra. Cada peça tem uma receita só; o que muda entre os kits são os números. */
+/**
+ * As baterias, calculadas amostra a amostra. Cada peça tem uma receita só; o que muda entre os kits são os números.
+ * Duas delas tocam gravações, e o som calculado cobre a falta do arquivo.
+ */
 export type KitId = { [K in TimbreId]: (typeof TIMBRES)[K]["instrument"] extends "drum_kit" ? K : never }[TimbreId];
 export const isKit = (timbre: TimbreId): timbre is KitId => TIMBRES[timbre].instrument === "drum_kit";
 
@@ -172,3 +175,23 @@ export const KITS: Record<KitId, Kit> = {
     tom: tom({ seconds: 1, from: 128, to: 84, fall: 0.07, decay: 0.27, drive: 1.7, skin: 0.5, modes: true, peak: 0.92, room: HALL }),
   },
 };
+
+/** Peça por peça, para o bumbo, a caixa e os pratos guardarem a mesma proporção em todas as baterias. */
+export const KIT_LEVEL: Record<KitId, Record<DrumId, number>> = {
+  classic_kit: { kick: 0.961, snare: 0.729, hihat_closed: 0.447, hihat_open: 0.312, clap: 0.653, tom: 0.663 },
+  kit_808: { kick: 0.718, snare: 0.946, hihat_closed: 1.02, hihat_open: 0.647, clap: 0.712, tom: 0.588 },
+  dance_kit: { kick: 0.84, snare: 0.412, hihat_closed: 0.512, hihat_open: 0.368, clap: 0.477, tom: 0.546 },
+  acoustic_kit: { kick: 1.4, snare: 0.76, hihat_closed: 0.427, hihat_open: 0.275, clap: 1.09, tom: 0.76 },
+  lofi_kit: { kick: 0.876, snare: 0.804, hihat_closed: 0.531, hihat_open: 0.387, clap: 1.06, tom: 0.727 },
+  rock_kit: { kick: 1.03, snare: 0.488, hihat_closed: 0.336, hihat_open: 0.232, clap: 0.794, tom: 0.644 },
+};
+
+const RECORDED: ReadonlySet<TimbreId> = new Set<KitId>(["acoustic_kit", "rock_kit"]);
+export const isRecordedKit = (kit: TimbreId): boolean => RECORDED.has(kit);
+/** A partir de que força vale cada camada: batida fraca, média e forte são gravações diferentes. */
+export const LAYERS = [0, 0.6, 0.84] as const;
+/** Gravações de cada camada, tocadas em rodízio: a mesma repetida soa como metralhadora. */
+export const TAKES = 3;
+/** Lugar de uma batida no arquivo do kit, guardado no campo `midi`. `nth` conta as batidas da mesma peça no loop. */
+export const kitSlot = (drum: DrumId, velocity: number, nth: number): number =>
+  (DRUMS.indexOf(drum) * LAYERS.length + LAYERS.findLastIndex((from) => velocity >= from)) * TAKES + (nth % TAKES);

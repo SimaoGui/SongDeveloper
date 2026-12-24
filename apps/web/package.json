@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./pack": "./src/audio/pack.ts"
+    "./pack": "./src/audio/pack.ts",
+    "./kits": "./src/audio/kits.ts",
+    "./dsp": "./src/audio/dsp.ts"
   },
   "scripts": {
     "dev": "vite",

@@ -39,7 +39,12 @@ function spectrum(channels: Channels, from: number, length: number): Float64Arra
 }
 
 const REACH = 60;
-/** Desvio da afinação em centésimos: o centro da energia perto da nota e das duas primeiras harmônicas. */
+/** Abaixo desta parte do pico só há ruído, que puxaria a média para o centro. */
+const FLOOR = 0.01;
+/**
+ * Desvio da afinação em centésimos: o centro da energia perto da nota e das duas primeiras harmônicas.
+ * Com vibrato a energia se junta nos dois extremos, e só o centro dela é a nota que se ouve.
+ */
 export function centsOff(channels: Channels, rate: number, midi: number, from: number): number {
   const length = Math.min(channels[0]!.length - from, SPECTRUM);
   const power = spectrum(channels, from, length);
@@ -47,12 +52,13 @@ export function centsOff(channels: Channels, rate: number, midi: number, from: n
   for (const harmonic of [1, 2, 3]) {
     const hz = midiToHz(midi) * harmonic;
     const bin = (cents: number) => (hz * 2 ** (cents / 1200) * SPECTRUM) / rate;
-    for (let k = Math.ceil(bin(-REACH)); k <= bin(REACH) && k < power.length; k++) {
-      // Só os picos contam: o ruído em volta puxaria a média para o centro.
-      const cents = 1200 * Math.log2((k * rate) / SPECTRUM / hz);
-      const weight = power[k]! ** 1.5 / harmonic;
-      sum += cents * weight; total += weight;
-    }
+    const near = power.subarray(Math.ceil(bin(-REACH)), Math.floor(bin(REACH)) + 1);
+    const floor = near.reduce((top, p) => Math.max(top, p), 0) * FLOOR;
+    near.forEach((p, i) => {
+      if (p <= floor) return;
+      const weight = p / harmonic;
+      sum += 1200 * Math.log2(((Math.ceil(bin(-REACH)) + i) * rate) / SPECTRUM / hz) * weight; total += weight;
+    });
   }
   return total > 0 ? sum / total : 0;
 }
@@ -105,8 +111,8 @@ export function slopeOf(channels: Channels, rate: number, from: number, to: numb
 
 const SHORTEST_LOOP = 1;
 const EARLIEST_LOOP = 0.6;
-/** Perto do fim o arquivo pode já estar apagando. */
-const ENDS = [0.07, 0.11, 0.17, 0.23, 0.31, 0.4];
+/** Pontos finais que se experimentam, contados do fim do arquivo. Muito perto dele o som pode já estar apagando. */
+const ENDS = Array.from({ length: 20 }, (_, i) => 0.06 + 0.05 * i);
 const SILENT = 10 ** (-45 / 20);
 
 /**
@@ -118,13 +124,15 @@ export function findLoop(channels: Channels, rate: number): (Pick<Recording, "lo
   const top = level(channels, 0, Math.round(rate * 0.3));
   if (level(channels, n - Math.round(rate * 0.3), n - Math.round(rate * 0.1)) < top * SILENT) return null;
   const size = Math.round(LOOP_FADE * rate);
-  const first = Math.round(EARLIEST_LOOP * rate);
+  // Há notas gravadas com menos de dois segundos: nelas o trecho começa antes e é menor.
+  const first = Math.round(Math.min(EARLIEST_LOOP * rate, n * 0.3)), shortest = Math.min(SHORTEST_LOOP * rate, n * 0.35);
   const compare = matcher(channels, size);
   let best = { start: 0, end: 0, likeness: -1, score: -1 };
   for (const left of ENDS) {
     const end = n - Math.round(left * rate);
+    if (end - shortest < first) break;
     const likeness = compare(end - size);
-    for (let start = first; start <= end - SHORTEST_LOOP * rate; start++) {
+    for (let start = first; start <= end - shortest; start++) {
       const found = likeness[start - size]!;
       // Entre pontos quase tão bons, a repetição mais longa cansa menos.
       const score = found + 0.02 * ((end - start) / rate);

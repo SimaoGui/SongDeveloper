@@ -15,6 +15,6 @@ export function CountIn() {
     if (number.current && number.current.textContent !== text) number.current.textContent = text;
   });
   const text = step === "opening-song" ? "Abrindo o microfone" : step === "analysing" ? "Ouvindo o que você cantou"
-    : mode === "batida" ? "Faça a batida com a boca depois do 1: tum, pá, ts." : "Comece a cantar depois do 1, com “da” ou “ta”.";
+    : mode === "batida" ? "Faça a batida com a boca depois do 1: tum, pá, ts." : "Cante depois do 1, com “da” ou “ta”. Se quiser, peça antes em voz alta: “uma guitarra dedilhando assim”.";
   return <section className="contagem">{step === "counting" && <strong ref={number} aria-hidden="true" />}<p role="status">{text}</p></section>;
 }

@@ -30,6 +30,7 @@ const LEAD = 0.07;
 const PATIENCE_MS = 300;
 /** Ao experimentar um timbre, vale esperar mais: a pessoa quer ouvir a gravação, e não o som que a substitui. */
 const TRY_PATIENCE_MS = 2000;
+const TRY_VELOCITY = 0.85;
 const SAMPLE_NOTE = 60;
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
@@ -163,7 +164,7 @@ export class Engine {
     const events: Pick<ScheduledEvent, "midi" | "drum" | "seconds">[] = TIMBRES[sound].instrument === "drum_kit"
       ? (["kick", "hihat_closed", "snare", "hihat_open"] as const).map((drum) => ({ midi: null, drum, seconds: 0 }))
       : [{ midi: first ? pitchToMidi(first.pitch)! : SAMPLE_NOTE, drum: null, seconds: 1.1 }];
-    const ready = prepareSounds(events.map((event) => needOf(sound, event, this.ctx.sampleRate)));
+    const ready = prepareSounds(events.map((event) => needOf(sound, { ...event, velocity: TRY_VELOCITY }, this.ctx.sampleRate)));
     await this.ctx.resume();
     await Promise.race([ready, wait(TRY_PATIENCE_MS)]);
     // Outra escolha, ou o Tocar, veio enquanto a gravação carregava.
@@ -173,7 +174,7 @@ export class Engine {
   }
 
   #sound(partId: string, { midi, drum = null, seconds, delay = 0, timbre }: { midi: number | null; drum?: DrumId | null; seconds: number; delay?: number; timbre?: TimbreId }): void {
-    this.mixer.play({ partId, midi, drum, velocity: 0.85, startBeat: 0, beats: 0, time: this.ctx.currentTime + 0.01 + delay, seconds }, timbre);
+    this.mixer.play({ partId, midi, drum, velocity: TRY_VELOCITY, nth: 0, startBeat: 0, beats: 0, time: this.ctx.currentTime + 0.01 + delay, seconds }, timbre);
   }
 
   duck(level: Duck): void {

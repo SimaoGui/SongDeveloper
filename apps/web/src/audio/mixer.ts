@@ -9,6 +9,7 @@ export type Mix = Pick<Part, "volumeDb" | "darkness" | "reverb" | "echo">;
 /** Lugar fixo de cada instrumento no estéreo. Graves e bateria ficam no centro. */
 const PLACE: Record<InstrumentId, number> = {
   piano: -0.16, electric_piano: 0.16, organ: -0.2, pluck: 0.26, synth_lead: 0.08, synth_pad: 0, strings: 0,
+  voices: 0, flute: 0.1, saxophone: -0.08, brass: 0.12, woodwinds: -0.12,
   bass_synth: 0, bass_electric: 0, drum_kit: 0,
 };
 const RAMP = 0.018;
@@ -18,29 +19,40 @@ class Channel {
   voices: Voice[] = [];
   readonly #tone: BiquadFilterNode;
   readonly #level: GainNode;
-  readonly #pan: StereoPannerNode;
+  readonly #sides: [left: GainNode, right: GainNode];
+  readonly #placed: ChannelMergerNode;
   readonly #reverb: GainNode;
   readonly #echo: GainNode;
   #fresh = true;
 
   constructor(readonly ctx: BaseAudioContext, master: AudioNode, reverb: AudioNode, echo: AudioNode) {
     this.input = ctx.createGain();
+    // Som mono entra igual dos dois lados. O StereoPanner trataria os dois tipos de som de jeitos diferentes, e o estéreo sairia 3 dB mais alto.
+    this.input.channelCount = 2;
+    this.input.channelCountMode = "explicit";
     this.#tone = ctx.createBiquadFilter();
     this.#tone.type = "lowpass";
     this.#tone.Q.value = 0.5;
     this.#level = ctx.createGain();
-    this.#pan = ctx.createStereoPanner();
+    this.#sides = [ctx.createGain(), ctx.createGain()];
+    this.#placed = ctx.createChannelMerger(2);
     this.#reverb = ctx.createGain();
     this.#echo = ctx.createGain();
-    this.input.connect(this.#tone).connect(this.#level).connect(this.#pan).connect(master);
-    this.#pan.connect(this.#reverb).connect(reverb);
-    this.#pan.connect(this.#echo).connect(echo);
+    this.input.connect(this.#tone).connect(this.#level);
+    const split = ctx.createChannelSplitter(2);
+    this.#level.connect(split);
+    this.#sides.forEach((side, c) => { split.connect(side, c); side.connect(this.#placed, 0, c); });
+    this.#placed.connect(master);
+    this.#placed.connect(this.#reverb).connect(reverb);
+    this.#placed.connect(this.#echo).connect(echo);
   }
 
   apply(instrument: InstrumentId, mix: Mix, audible: boolean): void {
     this.#set(this.#level.gain, audible ? dbToGain(mix.volumeDb) : 0);
     this.#set(this.#tone.frequency, Math.min(darknessToHz(mix.darkness), this.ctx.sampleRate * 0.45));
-    this.#set(this.#pan.pan, PLACE[instrument]);
+    const angle = ((PLACE[instrument] + 1) * Math.PI) / 4;
+    this.#set(this.#sides[0].gain, Math.cos(angle));
+    this.#set(this.#sides[1].gain, Math.sin(angle));
     this.#set(this.#reverb.gain, mix.reverb ** 1.3);
     this.#set(this.#echo.gain, mix.echo ** 1.2 * 0.8);
     this.#fresh = false;
@@ -56,7 +68,7 @@ class Channel {
     this.#level.gain.setTargetAtTime(0, this.ctx.currentTime, RAMP);
     for (const voice of this.voices) voice.kill(this.ctx.currentTime + 0.1);
     this.voices = [];
-    if (this.ctx instanceof AudioContext) setTimeout(() => { this.#pan.disconnect(); this.input.disconnect(); }, 400);
+    if (this.ctx instanceof AudioContext) setTimeout(() => { this.#placed.disconnect(); this.input.disconnect(); }, 400);
   }
 }
 
@@ -108,9 +120,9 @@ export class Mixer {
       // O chimbal fechado abafa o aberto que ainda estiver soando.
       if (event.drum === "hihat_closed") for (const v of channel.voices) if (v.drum === "hihat_open" && v.start < event.time - 0.001) v.kill(event.time);
     }
-    const { midi, drum, velocity, time, seconds } = event;
+    const { midi, drum, velocity, time, seconds, nth } = event;
     const sound = timbre ?? timbreOf(part);
-    const voice = drum ? playDrum(this.ctx, channel.input, sound, drum, time, velocity)
+    const voice = drum ? playDrum(this.ctx, channel.input, sound, { drum, time, velocity, nth })
       : midi === null ? null : playNote(this.ctx, channel.input, sound, { midi, velocity, time, seconds });
     if (voice) channel.voices.push(voice);
   }

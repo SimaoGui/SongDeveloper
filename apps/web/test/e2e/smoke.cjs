@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|abrir|canto|ruido|voltas|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|abrir|canto|ruido|falar|voltas|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -63,6 +63,36 @@ function fakeStudio() {
       connect.call(harmonic, gain);
       osc.start(at);
       osc.stop(at + seconds);
+    }
+  };
+  /** Fala de mentira: sílabas curtas em que a altura nunca para. Os números vêm de uma lista fixa, para sair sempre igual. */
+  window.speak = (delay, seconds) => {
+    let seed = 7;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const start = window.studio.currentTime + delay;
+    for (let t = 0; t < seconds;) {
+      const words = 4 + Math.floor(next() * 5);
+      for (let k = 0; k < words && t < seconds; k++) {
+        const length = 0.08 + next() * 0.09, at = start + t, gain = window.studio.createGain();
+        const hz = (offset) => 125 * 2 ** ((5 * (1 - k / words) + offset) / 12);
+        const [from, to] = [hz(next() * 7 - 4), hz(next() * 7 - 4)];
+        gain.gain.setValueAtTime(0, at);
+        gain.gain.linearRampToValueAtTime(0.12 + next() * 0.12, at + 0.02);
+        gain.gain.linearRampToValueAtTime(0, at + length);
+        connect.call(gain, window.studio.mouth);
+        for (const [n, level] of [[1, 1], [2, 0.7], [3, 0.5], [4, 0.3]]) {
+          const osc = window.studio.createOscillator(), harmonic = window.studio.createGain();
+          harmonic.gain.value = level / 2;
+          osc.frequency.setValueAtTime(from * n, at);
+          osc.frequency.linearRampToValueAtTime(to * n, at + length);
+          connect.call(osc, harmonic);
+          connect.call(harmonic, gain);
+          osc.start(at);
+          osc.stop(at + length);
+        }
+        t += length + (next() < 0.5 ? 0.05 : 0.01);
+      }
+      t += 0.12 + next() * 0.12;
     }
   };
   /** Ventilador ligado: ruído com mais força no grave, até chamar a função devolvida. */
@@ -335,6 +365,52 @@ async function noiseTest(page) {
   await page.evaluate(() => window.fanOff());
 }
 
+/** O pedido falado e o canto na mesma gravação: "quero uma guitarra assim: da da da". */
+async function speakingTest(page) {
+  const start = async (data = {}) => {
+    await page.request.post(`${URL}api/_teste`, { data: { reset: true, ...data } });
+    await page.reload();
+    await page.waitForSelector(".comeco");
+    await page.locator("#cantar").click();
+    await page.waitForSelector(".contagem strong");
+  };
+  const heard = async () => (await (await page.request.post(`${URL}api/_teste`, { data: {} })).json()).heardSeconds;
+  const done = () => page.getByRole("button", { name: /^Pronto/ }).click();
+  const melody = (delay) => page.evaluate((delay) => { [220, 261.63, 329.63, 293.66, 220].forEach((hz, i) => window.sing(hz, delay + i * 0.6, 0.55)); }, delay);
+  const names = async () => (await page.locator(".conferir .bloco").allInnerTexts()).join(" ").replace(/\?/g, "").replace(/\s+/g, " ");
+
+  // A fala começa ainda na contagem.
+  await start();
+  await page.evaluate(() => window.speak(0.2, 3));
+  await melody(3.8);
+  await page.waitForTimeout(7000);
+  await done();
+  await page.waitForSelector(".faixa");
+  const { notes } = (await getSong(page)).song.parts[0], [seconds] = await heard();
+  check("a fala vai como pedido, e só o canto vira a parte", notes.map((n) => n.pitch).join(" ") === "A3 C4 E4 D4 A3" && notes[0].startBeat === 0, notes.map((n) => `${n.pitch}@${n.startBeat}`).join(" "));
+  check("o pedido leva só o trecho falado", seconds > 3 && seconds < 4, `${seconds?.toFixed(1)} s`);
+
+  await start();
+  await page.evaluate(() => window.speak(0.2, 3.5));
+  await page.waitForTimeout(4200);
+  await done();
+  await page.waitForSelector(".ultima:has-text('Agora cante')");
+  check("quem só fala no Cantar é ouvido como no Falar", (await heard()).length === 1);
+
+  await start({ keyless: true });
+  await page.evaluate(() => window.speak(0.2, 3));
+  await melody(3.8);
+  await page.waitForTimeout(7000);
+  await done();
+  await page.waitForSelector(".conferir .bloco");
+  check("sem a chave, o canto fica na tela sem a fala, e o aviso explica", (await names()) === "Lá Dó Mi Ré Lá" && (await page.locator(".aviso").innerText()).includes("Separei a sua fala do canto") && (await heard()).length === 0, await names());
+  await page.getByRole("button", { name: "Era tudo canto" }).click();
+  await page.getByRole("button", { name: "Era tudo canto" }).waitFor({ state: "detached" });
+  await page.waitForSelector(".conferir .bloco");
+  check("“Era tudo canto” traz de volta o que tinha saído", (await page.locator(".conferir .bloco").count()) > 5, await names());
+  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
+}
+
 /** A mesma frase em duas voltas do loop, cada uma com erros para um lado. */
 async function repeatTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
@@ -437,7 +513,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, abrir: openTest, canto: singingTest, ruido: noiseTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, abrir: openTest, canto: singingTest, ruido: noiseTest, falar: speakingTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);
