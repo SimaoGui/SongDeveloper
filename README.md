@@ -23,9 +23,21 @@ GEMINI_API_KEY=sua-chave
 
 Se o `.env` não existir, copie o `.env.example`. A chave fica só no seu computador; não a coloque em outro arquivo nem no Git.
 
-## Falar e cantar
+## No celular
 
-Em **Cantar**, a melodia que você cantarolar com “da da da” vira notas. Dá para pedir antes, na mesma gravação: “faça a seguinte melodia como principal da música, com uma guitarra dedilhando”, e cantar em seguida. O programa separa a fala do canto: a fala vai como pedido, e o canto vira as notas. Se ele se enganar, **Era tudo canto** desfaz a separação. Para isso é preciso ter a chave do Gemini.
+Dá para abrir no seu celular sem hospedar nada. O app continua no computador, e o celular chega até ele pelo [Tailscale](https://tailscale.com), uma rede privada só com os seus aparelhos.
+
+1. Instale o Tailscale no computador e no celular e entre com a mesma conta nos dois.
+2. No computador, rode `tailscale serve --bg 5173`. Na primeira vez, ele pede para ativar o HTTPS e mostra o link. No fim aparece o endereço, como `https://meu-pc.exemplo.ts.net`. O nome do computador passa a constar em um [registro público](https://tailscale.com/docs/how-to/set-up-https-certificates) de certificados, mas só os seus aparelhos conseguem abrir o endereço.
+3. Coloque esse endereço no arquivo `.env` e rode `npm run dev` de novo:
+
+```
+SONGDEV_PRIVATE_HOST=meu-pc.exemplo.ts.net
+```
+
+4. Com o Tailscale ligado no celular, abra o endereço no navegador.
+
+O computador precisa ficar ligado, com o app aberto. A música é a mesma nos dois. Para parar, rode `tailscale serve reset`. Não use `tailscale funnel`: ele abre o endereço para a internet inteira.
 
 ## Ruído
 

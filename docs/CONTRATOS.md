@@ -4,7 +4,7 @@
 |---|---|---|
 | `packages/core` | `@songdev/core` | Modelo da música, funções que o Helium pode chamar, histórico e contrato HTTP. Sem rede, sem áudio. |
 | `packages/listen` | `@songdev/listen` | Gravação vira notas ou batidas. Funções puras sobre `Float32Array`, iguais no navegador e no Node. |
-| `apps/server` | `@songdev/server` | Guarda a música, chama o Gemini Helium e aplica as funções. Só escuta em `127.0.0.1`. |
+| `apps/server` | `@songdev/server` | Guarda a música, chama o Gemini Helium e aplica as funções. Só escuta em `127.0.0.1` e só responde a este computador e ao endereço privado do Tailscale em `SONGDEV_PRIVATE_HOST`. |
 | `apps/web` | `@songdev/web` | Tela, microfone, loop e instrumentos. |
 | `tools/timbres` | `@songdev/timbres` | Monta os arquivos de `apps/web/public/timbres`. Só roda à mão. |
 | `tools/melody-model` | (Python) | Treina a rede de melodia e escreve `packages/listen/src/melody/weights.ts`. Só roda à mão. |

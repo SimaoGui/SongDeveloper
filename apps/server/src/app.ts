@@ -20,6 +20,8 @@ export interface AppOptions {
   samplesDir: string;
   /** Tela já compilada. Sem ela, só a API responde. */
   webDist?: string;
+  /** Endereço privado do Tailscale que também pode entrar, sem https://. */
+  privateHost?: string;
   log?: Log;
 }
 
@@ -29,25 +31,28 @@ const AUDIO_BODY = 15 * MB;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 const portuguese = z.locales.pt().localeError;
 
-function isLocal(url: string): boolean {
+/** Diz se um endereço é deste computador ou o endereço privado da pessoa. */
+const ownAddress = (privateHost?: string) => (url: string): boolean => {
   try {
     const { protocol, hostname } = new URL(url);
-    return (protocol === "http:" || protocol === "https:") && LOCAL_HOSTS.has(hostname);
+    return (protocol === "http:" || protocol === "https:") && (LOCAL_HOSTS.has(hostname) || hostname === privateHost);
   } catch {
     return false;
   }
-}
+};
 
 /**
  * Este servidor guarda a música e gasta a chave da pessoa, e qualquer site aberto no navegador
  * consegue mandar pedidos para 127.0.0.1. Conferir Host barra um domínio de fora que passe a
- * apontar para cá; conferir Origin barra os pedidos feitos por outras páginas.
+ * apontar para cá; conferir Origin barra os pedidos feitos por outras páginas. O Tailscale marca
+ * com Tailscale-Funnel-Request o que vem da internet aberta, que usa o mesmo nome da rede privada.
  */
-const onlyLocal: MiddlewareHandler = async (c, next) => {
+const onlyOwn = (isOwn: (url: string) => boolean): MiddlewareHandler => async (c, next) => {
   const host = c.req.header("host");
   const origin = c.req.header("origin");
-  if (!isLocal(host === undefined ? c.req.url : `http://${host}`) || (origin !== undefined && !isLocal(origin))) {
-    throw new RequestError("Este servidor só atende a tela do SongDeveloper neste computador.", 403);
+  const fromInternet = c.req.header("tailscale-funnel-request") !== undefined;
+  if (fromInternet || !isOwn(host === undefined ? c.req.url : `http://${host}`) || (origin !== undefined && !isOwn(origin))) {
+    throw new RequestError("Este servidor só atende a tela do SongDeveloper neste computador ou no endereço privado do arquivo .env.", 403);
   }
   await next();
 };
@@ -76,13 +81,14 @@ async function readBody<S extends z.ZodType>(c: Context, schema: S): Promise<z.o
   throw new RequestError(`Pedido inválido${where}: ${issue.message}.`, 400);
 }
 
-export function createApp({ brain, store, samplesDir, webDist, log = createLog() }: AppOptions): Hono {
+export function createApp({ brain, store, samplesDir, webDist, privateHost, log = createLog() }: AppOptions): Hono {
   const app = new Hono();
+  const isOwn = ownAddress(privateHost);
   const deps = { brain, store, log };
 
   app.use(secureHeaders({ strictTransportSecurity: false }));
-  app.use(onlyLocal);
-  app.use("/api/*", cors({ origin: (origin) => (isLocal(origin) ? origin : null), allowMethods: ["GET", "POST"], allowHeaders: ["Content-Type"] }));
+  app.use(onlyOwn(isOwn));
+  app.use("/api/*", cors({ origin: (origin) => (isOwn(origin) ? origin : null), allowMethods: ["GET", "POST"], allowHeaders: ["Content-Type"] }));
   app.use("/api/*", onlyJson);
 
   app.get("/api/health", (c) => c.json<Health>({ ok: true, brain: brain.kind, model: brain.model }));

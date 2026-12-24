@@ -3,16 +3,16 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import type { ApiError, Song, TurnResponse } from "@songdev/core";
 import { describe, expect, it } from "vitest";
-import { BrainError, createApp, createLog, OfflineBrain, SongStore, type Brain, type BrainInput } from "../src/index.ts";
+import { BrainError, createApp, createLog, OfflineBrain, privateHost, SongStore, type Brain, type BrainInput } from "../src/index.ts";
 import { bass, breakDisk, call, context, fakeBrain, openStore, sung, temporaryDir } from "./helpers.ts";
 
 const KEY = "AIzaSyTESTE-chave_que-nao_existe_0123456";
 
-async function setup(brain: Brain = new OfflineBrain(), webDist?: string) {
+async function setup(brain: Brain = new OfflineBrain(), webDist?: string, privateHost?: string) {
   const samplesDir = join(await temporaryDir(), "samples");
   const logs: string[] = [];
   const store = await openStore();
-  const app = createApp({ brain, store, samplesDir, log: createLog([KEY], (m) => logs.push(m)), ...(webDist && { webDist }) });
+  const app = createApp({ brain, store, samplesDir, log: createLog([KEY], (m) => logs.push(m)), ...(webDist && { webDist }), ...(privateHost && { privateHost }) });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
   return { app, store, samplesDir, logs, post };
@@ -157,6 +157,39 @@ describe("outros sites abertos no navegador", () => {
     }
     expect(store.song).toBe(before);
     expect((await app.request("/api/song")).headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("celular pelo endereço privado", () => {
+  const HOST = "meu-pc.exemplo.ts.net";
+
+  it("aceita só o endereço configurado, e nada dele sem configuração", async () => {
+    const phone = await setup(undefined, undefined, HOST);
+    const send = (app: typeof phone, Host: string, Origin: string, more = {}) => app.post("/api/command", call("set_song", { bpm: 100 }), { Host, Origin, ...more });
+    const res = await send(phone, HOST, `https://${HOST}`);
+    expect([res.status, res.headers.get("access-control-allow-origin")]).toEqual([200, `https://${HOST}`]);
+    expect((await send(phone, "127.0.0.1:8787", "http://127.0.0.1:5173")).status).toBe(200);
+    for (const other of ["outro-pc.exemplo.ts.net", "meu-pc.outra.ts.net", "exemplo.ts.net", `${HOST}.site.com`, `x.${HOST}`, "site.com"]) {
+      expect((await send(phone, other, `https://${HOST}`)).status).toBe(403);
+      expect((await send(phone, HOST, `https://${other}`)).status).toBe(403);
+    }
+    expect((await send(await setup(), HOST, `https://${HOST}`)).status).toBe(403);
+  });
+
+  it("recusa o que o Tailscale marca como vindo da internet aberta", async () => {
+    const { app } = await setup(undefined, undefined, HOST);
+    const get = (headers: Record<string, string>) => app.request("/api/song", { headers: { Host: HOST, ...headers } });
+    expect((await get({})).status).toBe(200);
+    expect((await get({ "Tailscale-Funnel-Request": "?1" })).status).toBe(403);
+  });
+
+  it("lê o endereço como a pessoa copia e recusa o que não é do Tailscale", () => {
+    const read = (SONGDEV_PRIVATE_HOST?: string) => privateHost({ SONGDEV_PRIVATE_HOST });
+    for (const empty of [undefined, "", "  "]) expect(read(empty)).toBeUndefined();
+    for (const typed of [HOST, ` https://${HOST}/ `, `https://${HOST}/#/gravacoes`, "Meu-PC.exemplo.ts.net", `${HOST}:443`]) expect(read(typed)).toBe(HOST);
+    for (const wrong of ["*", "ts.net", ".ts.net", "exemplo.ts.net", "site.com", `${HOST}.site.com`, `https://site.com/${HOST}`, `${HOST}@site.com`, "192.168.0.5", "meu pc"]) {
+      expect(() => read(wrong)).toThrow(/^SONGDEV_PRIVATE_HOST precisa ser o endereço que o Tailscale mostra/);
+    }
   });
 });
 
