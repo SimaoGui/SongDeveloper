@@ -29,7 +29,7 @@ const view = (): SongView => ({
 function run(calls: Call[], capture?: Capture): TurnResponse | { status: number; error: string } {
   const actions: ActionResult[] = [];
   let song = history.present;
-  let transport: Pick<TurnResponse, "transport" | "section" | "repeat"> = {};
+  let transport: TurnResponse["transport"];
   let question: string | undefined;
   let needsCapture: TurnResponse["needsCapture"];
   const before = history;
@@ -48,10 +48,7 @@ function run(calls: Call[], capture?: Capture): TurnResponse | { status: number;
       history = moved;
       song = moved.present;
       actions.push({ tool, args, ok: true, message: command.args.action === "undo" ? "Desfiz." : "Refiz." });
-    } else if (command.tool === "transport") {
-      const { action, section_id: section, repeat } = command.args;
-      transport = { ...(action && { transport: action }), ...(section !== undefined && { section }), ...(repeat !== undefined && { repeat }) };
-    }
+    } else if (command.tool === "transport") transport = command.args.action;
     else { question = command.args.question; needsCapture = command.args.needs_capture; }
   }
   history = commit(history, song);
@@ -59,17 +56,13 @@ function run(calls: Call[], capture?: Capture): TurnResponse | { status: number;
   return {
     ...view(), actions,
     say: actions.map((a) => a.message).join(" ") || question || "Certo.", brain, latencyMs: 12,
-    ...transport, ...(question ? { question } : {}), ...(needsCapture ? { needsCapture } : {}),
+    ...(transport ? { transport } : {}), ...(question ? { question } : {}), ...(needsCapture ? { needsCapture } : {}),
   };
 }
 
 function understand(text: string, capture?: Capture): Call[] {
   const bpm = /(?:andamento|bpm)\D*(\d{2,3})/i.exec(text)?.[1];
   if (bpm) return [{ tool: "set_song", args: { bpm: Number(bpm) } }];
-  // "Coloca um coral angelical só no refrão" e "repete o refrão".
-  const chorus = history.present.sections?.filter((s) => s.name === "Refrão").map((s) => s.id);
-  if (chorus && /repete/i.test(text)) return [{ tool: "transport", args: { action: "play", section_id: chorus[0], repeat: true } }];
-  if (chorus && /coral/i.test(text)) return [{ tool: "add_part", args: { name: "coral", instrument: "voices", events_from: "written", sections: chorus, notes: ["A3", "C4", "E4", "A4"].map((pitch) => ({ pitch, startBeat: 0, beats: 16, velocity: 0.8 })) } }];
   if (/desfaz/i.test(text)) return [{ tool: "history", args: { action: "undo" } }];
   const has = Boolean(capture && capture.notes.length + capture.hits.length > 0);
   if (/assim/i.test(text) && !has) return [{ tool: "ask_user", args: { question: "Mostra como você quer.", needs_capture: /bateria|batida/i.test(text) ? "beat" : "melody" } }];

@@ -241,6 +241,17 @@ describe("partes escritas sem IA", () => {
     expect(arrange("bass_electric", chords, "").notes!.filter((n) => n.startBeat % 4 === 0).map((n) => n.pitch)).toEqual(["D2", "E1", "C2", "G1"]);
   });
 
+  it("um pedido para uma seção não muda o loop inteiro", async () => {
+    for (const text of ["tira a bateria do verso", "coloca uma flauta só no refrão", "divide a música em introdução, verso e refrão", "abaixa o baixo e apaga a segunda seção"]) {
+      expect(await decide(text)).toEqual({ calls: [], text: expect.stringContaining("um loop só") });
+    }
+    // O canto não se perde, e o nome de uma parte não é uma seção.
+    expect((await decide("uma guitarra assim no refrão", band, { capture: sung })).calls).toHaveLength(1);
+    const named = songWith([call("add_part", { name: "melodia do refrão", instrument: "synth_lead", events_from: "written", notes: [note("A4", 0)] })], band);
+    expect((await decide("abaixa a melodia do refrão", named)).calls).toEqual([mix("melodia-do-refrao", { volume_change_db: -5 })]);
+    expect((await decide("coloca uma bateria com uma viradinha no final")).calls).toHaveLength(1);
+  });
+
   it("acordes oitavados têm cada nota também uma oitava acima", () => {
     const pitches = (request: string) => arrange("voices", band, request).notes!.filter((n) => n.startBeat === 0).map((n) => pitchToMidi(n.pitch)!);
     const plain = pitches("um coral angelical");
@@ -257,87 +268,5 @@ describe("partes escritas sem IA", () => {
     expect(store.song.parts.map((p) => p.id)).toEqual(["teclado-base", "baixo", "bateria"]);
     expect(store.song.bpm).toBe(118);
     expect(store.history.past).toHaveLength(5);
-  });
-});
-
-describe("seções por escrito", () => {
-  /** Faz os pedidos em ordem e resume a música: seção, compassos e quem toca. */
-  async function structure(texts: string[], ctx: object = {}) {
-    const store = await openStore();
-    await store.update((history) => ({ history: { ...history, present: band }, result: null }));
-    let last;
-    for (const text of texts) last = await runTurn({ brain, store }, { text, context: { ...context, ...ctx } });
-    expect(last!.actions.filter((a) => !a.ok)).toEqual([]);
-    const { sections = [], parts } = store.song;
-    return { last: last!, parts, sections: sections.map((s) => `${s.id} ${s.bars}: ${parts.filter((p) => !s.silent.includes(p.id)).map((p) => p.name.split(" ")[0]).join(" ")}`) };
-  }
-  const ALL = "teclado baixo bateria";
-
-  it.each<[string, string[], string[]]>([
-    ["a parte nova só no refrão divide a música", ["coloca um coral angelical só no refrão"], [`verso 8: ${ALL}`, `refrao 8: ${ALL} coral`]],
-    ["o pedido em duas metades", ["coloca um coral", "coloca o coral, só no refrão"], [`verso 8: ${ALL}`, `refrao 8: ${ALL} coral`]],
-    ["entra só no refrão, sem dizer coloca", ["o coral entra só no refrão"], [`verso 8: ${ALL}`, `refrao 8: ${ALL} coral`]],
-    ["a estrutura com os nomes", ["divide a música em introdução, verso, refrão, verso e refrão"], ["introducao 4: teclado", "verso 8: teclado baixo", `refrao 8: ${ALL}`, "verso-2 8: teclado baixo", `refrao-2 8: ${ALL}`]],
-    ["a estrutura com os tamanhos", ["quero uma introdução de quatro compassos, um verso de 16 e um refrão de 12"], ["introducao 4: teclado", "verso 16: teclado baixo", `refrao 12: ${ALL}`]],
-    ["a estrutura de costume", ["monta a estrutura da música"], ["introducao 4: teclado", "verso 8: teclado baixo", `refrao 8: ${ALL}`, "verso-2 8: teclado baixo", `refrao-2 8: ${ALL}`, "final 4: teclado"]],
-    ["quem entra depois", ["divide em introdução, verso e refrão", "o baixo entra depois do verso"], ["introducao 4: teclado", "verso 8: teclado", `refrao 8: ${ALL}`]],
-    ["duas partes saem do mesmo lugar", ["o coral entra no refrão", "tira o baixo e a bateria do verso"], ["verso 8: teclado", `refrao 8: ${ALL} coral`]],
-    ["uma parte sai de dois lugares", ["divide em introdução, verso e refrão", "tira o teclado da introdução e do refrão"], ["introducao 4: ", "verso 8: teclado baixo", "refrao 8: baixo bateria"]],
-    ["só estas partes na seção", ["divide em verso e refrão", "no verso, só o teclado e a bateria"], ["verso 8: teclado bateria", `refrao 8: ${ALL}`]],
-    ["tudo menos uma", ["divide em verso e refrão", "tira tudo menos o baixo do verso"], ["verso 8: baixo", `refrao 8: ${ALL}`]],
-    ["qual dos refrões", ["divide em refrão, verso e refrão", "a bateria não toca no segundo refrão"], [`refrao 8: ${ALL}`, "verso 8: teclado baixo", "refrao-2 8: teclado baixo"]],
-    ["mais uma seção, antes do final", ["divide em verso, refrão e final", "coloca uma ponte de 4 compassos depois do refrão"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`, "ponte 4: teclado baixo", "final 4: teclado"]],
-    ["o tamanho, a cópia e o lugar", ["divide em verso e refrão", "refrão com 16 compassos", "duplica o verso", "move o refrão para antes do verso"], [`refrao 16: ${ALL}`, "verso 8: teclado baixo", "verso-2 8: teclado baixo"]],
-    ["tira uma seção", ["divide em introdução, verso e refrão", "apaga a introdução"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`]],
-    ["volta a ser um loop", ["divide em verso e refrão", "tira as seções"], []],
-    ["volta a ser um loop, em outras palavras", ["divide em verso e refrão", "volta a ser um loop só"], []],
-    ["desfaz a divisão, mesmo depois de outra mudança", ["divide em verso e refrão", "abaixa o baixo", "desfaz a divisão"], []],
-    ["virada no final não é uma seção", ["coloca uma bateria com uma viradinha no final"], []],
-    ["só entra ali não cala os outros", ["divide em verso e refrão", "a bateria só entra no refrão"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`]],
-    ["só toca a bateria cala os outros", ["divide em verso e refrão", "no refrão só toca a bateria"], ["verso 8: teclado baixo", "refrao 8: bateria"]],
-    ["um nome novo ao lado de um que existe não refaz a divisão", ["divide em verso, refrão e final", "coloca uma ponte entre o refrão e o final", "renomeia o verso para estrofe", "troca o final por um interlúdio"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`, "ponte 8: teclado baixo", "final 4: teclado"]],
-    ["duas seções de uma vez", ["divide em verso e refrão", "coloca uma ponte e um final"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`, "ponte 8: teclado baixo", "final 4: teclado"]],
-    ["um tamanho para cada", ["divide em verso e refrão", "refrão com 4 compassos e verso com 16 compassos"], ["verso 16: teclado baixo", `refrao 4: ${ALL}`]],
-    ["o lugar vale para o trecho seguinte", ["divide em verso e refrão", "no verso entra a bateria e sai o baixo"], ["verso 8: teclado bateria", `refrao 8: ${ALL}`]],
-    ["antes do refrão", ["divide em introdução, verso e refrão", "o baixo não toca antes do refrão"], ["introducao 4: teclado", "verso 8: teclado", `refrao 8: ${ALL}`]],
-    ["copia um só", ["divide em verso, refrão e final", "copia o refrão para o final"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`, `refrao-2 8: ${ALL}`, "final 4: teclado"]],
-    ["tira o que ninguém quer mais", ["divide em verso, refrão e final", "não quero mais o final"], ["verso 8: teclado baixo", `refrao 8: ${ALL}`]],
-  ])("%s", async (_, texts, expected) => { expect((await structure(texts)).sections).toEqual(expected); });
-
-  it("vai até uma seção, repete e volta à música inteira", async () => {
-    const divide = "divide em introdução, verso e refrão";
-    expect((await structure([divide, "vai para o refrão"])).last).toMatchObject({ transport: "play", section: "refrao", say: "Tocando a partir do Refrão." });
-    expect((await structure([divide, "repete só a introdução"])).last).toMatchObject({ transport: "play", section: "introducao", repeat: true, say: "Repetindo só a Introdução." });
-    expect((await structure([divide, "toca a música inteira"])).last).toMatchObject({ transport: "restart", repeat: false });
-    expect((await structure([divide, "que seções a música tem?"])).last.say).toBe("A música tem: Introdução, Verso e Refrão.");
-  });
-  it.each<[string, string]>([
-    ["refaz o baixo no refrão", "valem para a música inteira"], ["gostei do baixo no refrão", "valem para a música inteira"], ["quero menos bateria no refrão", "valem para a música inteira"],
-    ["apaga a última nota do teclado no refrão", "valem para a música inteira"], ["coloca uma virada de bateria no final do refrão", "valem para a música inteira"],
-    ["quero o refrão em dó maior", "O tom vale para a música inteira"], ["não apaga o refrão", "me confundo"], ["não tira a bateria do refrão", "me confundo"], ["para de tocar o verso", "Tocando a partir do Verso"],
-  ])("“%s” não muda a música", async (text, say) => {
-    const before = await structure(["divide em verso e refrão"]), after = await structure(["divide em verso e refrão", text]);
-    expect(after.last.say).toContain(say);
-    expect(after.sections).toEqual(before.sections);
-    expect(after.parts).toEqual(before.parts);
-  });
-  it("não inventa o que não dá para fazer", async () => {
-    expect((await structure(["divide em verso e refrão", "aumenta o baixo no refrão"])).last.say).toContain("valem para a música inteira");
-    expect((await structure(["divide em verso e refrão", "tira o baixo da ponte"])).last.say).toBe("Não achei Ponte na música. Ela tem: Verso e Refrão. Para criar, diga “acrescenta uma ponte”.");
-    expect((await structure(["divide em verso e refrão", "o segundo verso com 16 compassos"])).last.say).toBe("Não achei essa seção. A música tem: Verso e Refrão.");
-    expect((await structure(["apaga o refrão"])).last.say).toContain("ainda não tem seções");
-  });
-  it.each(["uma introdução", "um pré-refrão", "uma ponte", "um interlúdio", "um final"])("o que a mensagem sugere funciona: acrescenta %s", async (name) => {
-    expect((await structure(["divide em verso e refrão", `acrescenta ${name}`])).last.song.sections!.map((s) => s.name.toLowerCase())).toContain(name.split(" ")[1]);
-  });
-  it("com uma seção se repetindo, a parte nova entra só nela", async () => {
-    const here = { sectionId: "verso", repeating: true };
-    expect((await structure(["divide em verso e refrão", "coloca uma flauta"], here)).sections[1]).toBe(`refrao 8: ${ALL}`);
-    expect((await structure(["divide em verso e refrão", "coloca uma flauta na música inteira"], here)).sections[1]).toBe(`refrao 8: ${ALL} flauta`);
-    expect((await structure(["divide em verso e refrão", "coloca uma flauta nessa seção"], { sectionId: "refrao" })).sections).toEqual(["verso 8: teclado baixo", `refrao 8: ${ALL} flauta`]);
-  });
-  it("o canto que vai para o refrão continua se repetindo no loop", async () => {
-    const { calls } = await decide("uma guitarra assim só no refrão", band, { capture: sung });
-    expect(calls.at(-1)).toMatchObject({ tool: "add_part", args: { events_from: "captured", repeat_bars: 1, sections: ["refrao"] } });
   });
 });

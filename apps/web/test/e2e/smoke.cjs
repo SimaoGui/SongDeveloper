@@ -1,6 +1,6 @@
 /**
  * Passa pela tela inteira em um navegador de verdade, com a versão de produção e uma API de mentira.
- * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|secoes|timbres|abrir|canto|ruido|falar|voltas|correcao|gravacoes]
+ * Uso, na raiz do projeto: node apps/web/test/e2e/smoke.cjs [estudio|barra|timbres|abrir|canto|ruido|falar|voltas|correcao|gravacoes]
  * Precisa do Playwright instalado, com o Chromium.
  */
 const { spawn } = require("node:child_process");
@@ -227,141 +227,6 @@ async function playheadTest(page) {
   check("arrastar por cima dela não troca a escolha", near(await beat(), 3) && (await page.locator(".faixa .nota").nth(1).getAttribute("aria-pressed")) === "true", `${await beat()}`);
 }
 
-/** Uma música com introdução, verso e refrão: tocar, repetir, mudar e baixar. */
-async function sectionsTest(page) {
-  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
-  const send = async (tool, args) => (await page.request.post(`${URL}api/command`, { data: { tool, args } })).json();
-  const ask = async (text) => { await page.fill("#pedido", text); await page.keyboard.press("Enter"); };
-  await send("set_song", { bpm: 200 });
-  await page.request.post(`${URL}api/turn`, { data: { text: "teclado base", context: { playing: false, positionBeat: 0 } } });
-  await page.request.post(`${URL}api/turn`, { data: { text: "bateria", context: { playing: false, positionBeat: 0 } } });
-  await page.reload();
-  await page.waitForSelector(".faixa");
-  check("sem seções, a tela é a de um loop só", (await page.locator(".secoes").count()) === 0);
-  await page.getByRole("button", { name: "Dividir em introdução, verso e refrão" }).click();
-  await page.waitForSelector(".secao");
-  const names = () => page.locator(".secao-nome").allInnerTexts();
-  check("dividir cria a introdução, os versos, os refrões e o final", (await names()).join() === "Introdução,Verso,Refrão,Verso,Refrão,Final", (await names()).join());
-  const lane = (name) => page.locator(".faixa", { hasText: name });
-  check("quem não toca na introdução aparece apagado", (await lane("Bateria").getAttribute("data-muda")) === "sim" && (await lane("Bateria").innerText()).includes("Não toca aqui") && (await lane("Teclado").getAttribute("data-muda")) === null);
-
-  await ask("Coloca um coral angelical só no refrão");
-  await page.waitForFunction(() => document.querySelectorAll(".faixa").length === 3);
-  const silentIn = async (part) => { const { song } = await getSong(page), { id } = song.parts.find((p) => p.name === part); return song.sections.filter((s) => s.silent.includes(id)).map((s) => s.id).join(); };
-  check("um pedido põe a parte só no refrão", (await silentIn("coral")) === "introducao,verso,verso-2,final", await silentIn("coral"));
-  await page.waitForFunction(() => document.querySelectorAll(".secao")[2].dataset.aqui === "sim");
-  await page.getByRole("button", { name: "Pausar", exact: true }).waitFor();
-  check("e a música começa por ele, para dar para ouvir", true);
-  await page.getByRole("button", { name: "Pausar", exact: true }).click();
-
-  const place = () => page.evaluate(() => {
-    const style = document.querySelector(".app").style, blocks = [...document.querySelectorAll(".secao")];
-    return { block: blocks.findIndex((b) => b.dataset.aqui), beat: Number(style.getPropertyValue("--agora")) * 16, within: Number(style.getPropertyValue("--na-secao")) };
-  });
-  const block = (i) => page.locator(".secao").nth(i);
-  const box = await block(2).boundingBox();
-  await block(0).click();
-  await page.waitForTimeout(100);
-  check("clicar em uma seção leva para ela, sem começar a tocar", (await place()).block === 0 && await page.getByRole("button", { name: "Tocar", exact: true }).isVisible());
-  await page.mouse.click(box.x + box.width * 0.75, box.y + 12);
-  await page.waitForTimeout(100);
-  const jumped = await place();
-  check("clicar na segunda metade do refrão leva para a segunda volta dele", jumped.block === 2 && Math.abs(jumped.within - 0.5) < 0.01, JSON.stringify(jumped));
-  check("e o coral acende", (await lane("Coral").getAttribute("data-muda")) === null);
-
-  await page.getByRole("button", { name: "Repetir 1º Refrão" }).click();
-  await page.getByRole("button", { name: "Tocar", exact: true }).click();
-  // Uma volta dura 4,8 s: a partir da segunda, o refrão recomeça.
-  await page.waitForTimeout(5600);
-  const looped = await place(), loud = await page.evaluate(() => window.loudness());
-  check("repetindo, o fim do refrão volta ao começo dele", looped.block === 2 && looped.within < 0.3, JSON.stringify(looped));
-  check("com som", loud > -40, `${loud.toFixed(1)} dB`);
-  const ruler = await page.locator(".compassos").boundingBox();
-  await block(2).click({ position: { x: box.width * 0.75, y: 12 } });
-  await page.mouse.click(ruler.x + ruler.width * 0.85, ruler.y + 14);
-  await page.getByRole("button", { name: "Repetir 1º Refrão" }).click();
-  await page.waitForTimeout(1600);
-  const after = await place();
-  check("sem repetir, depois do refrão vem o verso", after.block === 3 && after.within < 0.2, JSON.stringify(after));
-  await ask("Repete o refrão");
-  await page.waitForFunction(() => document.querySelectorAll(".secao")[2].dataset.aqui === "sim");
-  check("pedir para repetir o refrão leva para ele", await page.getByRole("button", { name: "Repetir 1º Refrão" }).getAttribute("aria-pressed") === "true");
-
-  // Cantado durante a repetição, o canto entra só ali.
-  await page.getByRole("button", { name: "Pausar", exact: true }).click();
-  await singThree(page);
-  await page.waitForTimeout(2300);
-  await page.getByRole("button", { name: /^Pronto/ }).click();
-  await page.waitForSelector(".conferir .bloco");
-  await page.getByRole("button", { name: /^Colocar como/ }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".faixa").length === 4);
-  const sung = (await getSong(page)).song.parts.at(-1).name;
-  check("com o refrão se repetindo, o canto entra só nele", (await silentIn(sung)) === "introducao,verso,verso-2,refrao-2,final", await silentIn(sung));
-  await page.getByRole("button", { name: "Pausar", exact: true }).click();
-  await page.getByRole("button", { name: "Repetir 1º Refrão" }).click();
-
-  // O painel de uma seção.
-  await page.getByRole("button", { name: /^Introdução, 4 compassos/ }).click();
-  await page.locator(".secoes .faixa-nome").click();
-  const panel = page.locator(".painel");
-  await panel.getByRole("switch", { name: "Bateria" }).click();
-  await page.waitForFunction(() => !document.querySelectorAll(".faixa")[1].dataset.muda);
-  check("ligar a bateria na introdução faz ela tocar ali", (await silentIn("bateria de disco")) === "final", await silentIn("bateria de disco"));
-  await panel.getByRole("button", { name: "Alongar" }).click();
-  await page.waitForSelector('.secao[aria-label^="Introdução, 8 compassos"]');
-  await panel.getByRole("button", { name: "Encurtar" }).click();
-  await page.waitForSelector('.secao[aria-label^="Introdução, 4 compassos"]');
-  await panel.getByLabel("Compassos da seção").fill("2");
-  await page.keyboard.press("Enter");
-  await page.waitForSelector('.secao[aria-label^="Introdução, 2 compassos"]');
-  await page.waitForTimeout(100);
-  check("uma seção mais curta que o loop apaga o que não toca", (await page.locator(".app").evaluate((e) => e.style.getPropertyValue("--fim"))) === "0.5000");
-  await panel.getByLabel("Nome").fill("Abertura");
-  await page.keyboard.press("Enter");
-  await page.waitForSelector('.painel[aria-label="Abertura"]');
-  await panel.getByRole("button", { name: "Ponte", exact: true }).click();
-  await page.waitForSelector('.painel[aria-label="Ponte"]');
-  await panel.getByRole("button", { name: "Mover para depois" }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".secao-nome")[2].textContent === "Ponte");
-  check("dá para mudar o nome, acrescentar e mover", (await names()).join() === "Abertura,Verso,Ponte,Refrão,Verso,Refrão,Final", (await names()).join());
-  check("a barra acompanha a seção que mudou de lugar", (await place()).block === 2);
-  await panel.getByRole("button", { name: "Tirar", exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".secao").length === 6);
-  check("tirar a seção fecha o painel dela", (await panel.count()) === 0);
-
-  // O WAV tem a música inteira. Baixado e aberto de novo, traz as seções.
-  const saved = (await getSong(page)).song, bars = saved.sections.reduce((sum, s) => sum + s.bars, 0), seconds = (bars * 4 * 60) / saved.bpm;
-  await page.getByRole("button", { name: "Baixar", exact: true }).click();
-  check("o menu diz que é a música inteira", (await page.locator("#baixar").innerText()).includes(`A música inteira, com 0:${Math.round(seconds)}`), `${seconds} s`);
-  const [file] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.locator("#baixar").getByRole("button", { name: "WAV" }).click()]);
-  const wav = readFileSync(await file.path()), rate = wav.readUInt32LE(24), at = wav.indexOf("data"), length = wav.readUInt32LE(at + 4) / 4;
-  check("o WAV vai do começo ao fim, com a última nota sumindo", length / rate >= seconds && length / rate < seconds + 6.5 && file.suggestedFilename().startsWith("musica 200 bpm"), `${(length / rate).toFixed(2)} s, ${file.suggestedFilename()}`);
-  const level = (from, to) => { let sum = 0, n = 0; for (let i = Math.round(from * rate); i < to * rate; i++, n++) sum += (wav.readInt16LE(at + 8 + i * 4) / 32768) ** 2; return 10 * Math.log10(sum / n + 1e-9); };
-  const starts = saved.sections.map((_, i) => saved.sections.slice(0, i).reduce((sum, s) => sum + (s.bars * 240) / saved.bpm, 0));
-  const verse = level(starts[1] + 2, starts[2]), chorus = level(starts[2] + 2, starts[3]), end = level(starts[5] + 2, starts[5] + 4.8);
-  check("e o refrão soa mais cheio que o verso e que o final", chorus > verse + 0.2 && verse > end + 5, `verso ${verse.toFixed(1)}, refrão ${chorus.toFixed(1)}, final ${end.toFixed(1)} dB`);
-  await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
-  await page.reload();
-  await page.waitForSelector(".comeco");
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Abrir um projeto salvo", exact: true }).click()]);
-  await chooser.setFiles({ name: "musica.wav", mimeType: "audio/wav", buffer: wav });
-  await page.waitForSelector(".secao");
-  check("o WAV abre de volta com as seções", isDeepStrictEqual((await getSong(page)).song, saved));
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await block(5).click();
-  await page.waitForTimeout(200);
-  const last = await block(5).boundingBox(), width = await page.evaluate(() => document.documentElement.scrollWidth);
-  check("no celular, a fila anda até a seção escolhida", width === 390 && last.x >= 0 && last.x + last.width <= 391 && (await place()).block === 5, `${width} px, ${last.x.toFixed(0)} a ${(last.x + last.width).toFixed(0)}`);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.locator(".secoes .faixa-nome").click();
-  await panel.getByRole("button", { name: "Voltar a um loop só" }).click();
-  await page.waitForFunction(() => !document.querySelector(".secoes"));
-  await page.getByRole("button", { name: "Desfazer", exact: true }).click();
-  await page.waitForSelector(".secao");
-  check("voltar a um loop só pode ser desfeito", (await names()).length === 6);
-}
-
 async function timbreTest(page) {
   await page.request.post(`${URL}api/_teste`, { data: { reset: true } });
   await page.reload();
@@ -428,6 +293,15 @@ async function openTest(page) {
   await page.getByRole("button", { name: "Desfazer", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".transporte input").value === "87");
   check("Desfazer traz a música anterior", (await getSong(page)).song.bpm === 87);
+
+  // Uma música das versões com seções abre como um loop, e a pessoa fica sabendo.
+  const divided = { ...saved, bpm: 91, sections: [{ id: "verso", name: "Verso", bars: 8, silent: [saved.parts[1].id] }, { id: "refrao", name: "Refrão", bars: 8, silent: [] }] };
+  await pick("Abrir", { name: "antiga.songdev", mimeType: "", buffer: Buffer.from(JSON.stringify({ app: "SongDeveloper", song: divided })) });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Abrir" }).click();
+  await page.waitForSelector(".aviso:has-text('“antiga.songdev” tem seções')");
+  check("uma música com seções abre como um loop, com aviso", isDeepStrictEqual((await getSong(page)).song, { ...saved, bpm: 91 }));
+  await page.getByRole("button", { name: "Desfazer", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".transporte input").value === "87");
 
   const plain = Buffer.from(files.wav.buffer.subarray(0, 44 + 48_000));
   plain.writeUInt32LE(plain.length - 8, 4); plain.writeUInt32LE(48_000, 40);
@@ -664,7 +538,7 @@ async function main() {
     page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !EXPECTED.test(m.text())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(fakeStudio);
-    const tests = { estudio: studioTest, barra: playheadTest, secoes: sectionsTest, timbres: timbreTest, abrir: openTest, canto: singingTest, ruido: noiseTest, falar: speakingTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
+    const tests = { estudio: studioTest, barra: playheadTest, timbres: timbreTest, abrir: openTest, canto: singingTest, ruido: noiseTest, falar: speakingTest, voltas: repeatTest, correcao: correctingTest, gravacoes: recordingTest };
     const only = process.argv[2];
     if (only && !tests[only]) throw new Error(`Não conheço o teste ${only}. Use um destes: ${Object.keys(tests).join(", ")}.`);
     if (only) await page.goto(URL);

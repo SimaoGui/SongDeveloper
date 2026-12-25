@@ -22,10 +22,6 @@ export const LOOP_BARS = [1, 2, 4, 8] as const;
 export const BEATS_PER_BAR = 4;
 export const MAX_PARTS = 16;
 export const MAX_EVENTS_PER_PART = 512;
-export const MAX_SECTIONS = 16;
-export const MAX_SECTION_BARS = 64;
-/** O tamanho da música inteira. Passa de seis minutos a 110 BPM, e o WAV ainda cabe na memória do navegador. */
-export const MAX_SONG_BARS = 176;
 
 const Pitch = z.string().refine((p) => pitchToMidi(p) !== null, "altura inválida; use o formato A3, C#4 ou Eb2").describe("Scientific pitch name, e.g. A3, C#4, Eb2.");
 const Velocity = z.number().min(0.05).max(1);
@@ -73,18 +69,6 @@ export const PartSchema = z.object({
 });
 export type Part = z.infer<typeof PartSchema>;
 
-/** Um trecho da música: introdução, verso, refrão. As partes tocam o loop de sempre, e aqui se diz quem fica calado. */
-export const SectionSchema = z.object({
-  id: z.string().min(1),
-  /** Pode repetir: uma música tem mais de um refrão. */
-  name: z.string().min(1).max(40),
-  /** Quanto dura. O loop recomeça até completar os compassos, e pode parar no meio. */
-  bars: z.number().int().min(1).max(MAX_SECTION_BARS),
-  /** Partes que não tocam aqui. Assim uma parte nova entra na música inteira. */
-  silent: z.array(z.string()).max(MAX_PARTS),
-});
-export type Section = z.infer<typeof SectionSchema>;
-
 export const SongSchema = z.object({
   schema: z.literal(1),
   bpm: z.number().min(BPM_RANGE.min).max(BPM_RANGE.max),
@@ -95,12 +79,19 @@ export const SongSchema = z.object({
   keySung: z.boolean().optional(),
   loopBars: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]),
   parts: z.array(PartSchema).max(MAX_PARTS),
-  /** Na ordem em que tocam. Sem elas, a música é um loop só. */
-  sections: z.array(SectionSchema).min(1).max(MAX_SECTIONS).optional(),
 });
 export type Song = z.infer<typeof SongSchema>;
 
 export const emptySong = (): Song => ({ schema: 1, bpm: 110, key: { tonic: "A", mode: "minor" }, loopBars: 4, parts: [] });
+
+/** O arquivo de projeto: a música inteira, sem o som. `app` diz de onde ele veio. */
+export const PROJECT = { extension: ".songdev", app: "SongDeveloper" } as const;
+/** Uma música salva com seções (introdução, verso, refrão). Aqui ela abre como um loop, e gravar de novo perderia a divisão. */
+export const hasSections = (saved: unknown): boolean => {
+  const sections = (saved as { sections?: unknown } | null | undefined)?.sections;
+  return Array.isArray(sections) && sections.length > 0;
+};
+
 export const loopBeats = (song: Song): number => song.loopBars * BEATS_PER_BAR;
 
 /** Uma parte soa se não estiver muda e, havendo solo em alguma, se ela também estiver em solo. */

@@ -26,17 +26,13 @@ interface StudioState extends SongView {
   playing: boolean;
   metronome: boolean;
   waiting: ReadonlySet<string>;
-  /** Seção em que a barra de tocar está. */
-  section: string | null;
-  /** Seção que se repete. Nula, a música toca inteira. */
-  repeating: string | null;
   notice: string | null;
   selected: string | null;
 }
 
 export const useStudio = create<StudioState>(() => ({
   song: emptySong(), revision: 0, canUndo: false, canRedo: false, status: "loading", health: null, log: [], thinking: false,
-  playing: false, metronome: false, waiting: new Set(), section: null, repeating: null, notice: null, selected: null,
+  playing: false, metronome: false, waiting: new Set(), notice: null, selected: null,
 }));
 const set = useStudio.setState;
 const get = useStudio.getState;
@@ -44,7 +40,7 @@ const get = useStudio.getState;
 whenEngineStarts((engine) => {
   engine.setSong(get().song);
   engine.metronome = get().metronome;
-  engine.subscribe(() => set({ playing: engine.playing, waiting: engine.pending, repeating: engine.only }));
+  engine.subscribe(() => set({ playing: engine.playing, waiting: engine.pending }));
 });
 
 /**
@@ -87,8 +83,8 @@ export function followVisibility(): () => void {
 export const needsKey = (): boolean => get().health?.brain === "offline";
 
 let commands: Promise<unknown> = Promise.resolve();
-/** Botões e controles. Um de cada vez, na ordem em que foram usados. Uma função monta o pedido na vez dele, com a música que o anterior deixou. */
-export const command = (tool: ToolName, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<boolean> => inOrder(() => api.command(tool, typeof args === "function" ? args() : args));
+/** Botões e controles. Um de cada vez, na ordem em que foram usados. */
+export const command = (tool: ToolName, args: Record<string, unknown>): Promise<boolean> => inOrder(() => api.command(tool, args));
 function inOrder(change: () => Promise<SongView>): Promise<boolean> {
   const run = commands.then(async () => {
     try {
@@ -104,15 +100,14 @@ function inOrder(change: () => Promise<SongView>): Promise<boolean> {
   commands = run;
   return run;
 }
-/** Troca a música da tela por outra, parada no começo. */
-export async function openSong(song: Song, asked: string): Promise<void> {
-  if (!(await inOrder(() => api.open(song)))) return;
+/** Troca a música da tela por outra, parada no começo. Falso quando não deu: o aviso na tela já diz por quê. */
+export async function openSong(song: Song, asked: string): Promise<boolean> {
+  if (!(await inOrder(() => api.open(song)))) return false;
   if (get().playing) pause();
-  // A seção que se repetia era da outra música.
-  await repeatSection(null);
   await restart();
   const { length } = song.parts;
   note({ asked, sang: false, say: `Abri a música, com ${length === 1 ? "uma parte" : `${length} partes`}. Para voltar à que estava aqui, use Desfazer.`, actions: [], question: null, failed: false, latencyMs: null, brain: null });
+  return true;
 }
 /** Espera os comandos já enviados. */
 export const commandsDone = (): Promise<unknown> => commands;
@@ -125,14 +120,15 @@ export interface Ask { text?: string | undefined; audio?: TurnRequest["audio"] }
 /** Envia um pedido em texto ou fala, com o canto se houver. `received` roda antes de a música tocar. Devolve null em caso de erro. */
 export async function askTurn(ask: Ask, capture?: Capture, received?: (response: TurnResponse) => void): Promise<TurnResponse | null> {
   const engine = currentEngine();
-  const { selected, song, section, repeating } = get();
+  const position = engine?.position();
+  const { selected } = get();
   set({ thinking: true });
   dismissNotice();
   const base = { asked: ask.text ?? null, sang: capture !== undefined };
   try {
     const response = await api.turn({
       ...(ask.text ? { text: ask.text } : {}), ...(ask.audio ? { audio: ask.audio } : {}), ...(capture ? { capture } : {}),
-      context: { playing: get().playing, positionBeat: Math.max(0, engine?.position()?.beat ?? 0), ...(selected ? { selectedPartId: selected } : {}), ...(song.sections && section ? { sectionId: section, repeating: repeating !== null } : {}) },
+      context: { playing: get().playing, positionBeat: Math.max(0, position?.beat ?? 0), ...(selected ? { selectedPartId: selected } : {}) },
     });
     receive(response);
     note({
@@ -166,38 +162,16 @@ export async function placeCapture(args: Record<string, unknown>, capture: Captu
 }
 
 /** Depois de criar uma parte, a música toca sozinha: é para ouvir o que entrou. */
-async function follow({ transport, actions, section, repeat, song }: TurnResponse): Promise<void> {
-  if (section !== undefined || repeat !== undefined) await toSection(section ?? get().section, repeat);
-  const created = actions.findLast((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
-  if (created && !transport && section === undefined && !get().playing) {
-    // Uma parte só do refrão se ouve no refrão, e não depois da música inteira até lá.
-    const partId = created.tool === "add_part" ? song.parts.at(-1)?.id : (created.args as { part_id?: string }).part_id;
-    const plays = song.sections?.filter((s) => partId !== undefined && !s.silent.includes(partId)) ?? [];
-    if (plays.length > 0 && !plays.some((s) => s.id === get().section)) await visit(plays[0]!.id);
-  }
+async function follow({ transport, actions }: TurnResponse): Promise<void> {
+  const created = actions.some((a) => a.ok && (a.tool === "add_part" || a.tool === "replace_part_events"));
   if (transport === "pause") pause();
-  else if (transport === "restart") {
-    if (section === undefined) await restart();
-    // Voltar ao começo com a música parada só leva a barra; pedir a música inteira, ou a partir de uma seção, é para ouvir.
-    if ((section !== undefined || repeat !== undefined) && !get().playing) await play();
-  } else if (transport === "play" || created) { if (!get().playing) await play(); }
+  else if (transport === "restart") await restart();
+  else if (transport === "play" || created) { if (!get().playing) await play(); }
 }
 
 /** Só o estúdio toca a música: uma resposta lenta pode chegar com a pessoa já na tela de gravações. */
 const inStudio = () => currentRoute() === "estudio";
 export async function play(): Promise<void> { if (inStudio()) await studioEngine().play(); }
-/** Leva a barra para uma volta da seção. Com uma seção se repetindo, a escolhida passa a ser ela. */
-export async function visit(section: string, nth = 0): Promise<void> { if (inStudio()) await studioEngine().goTo({ section, nth, start: 0 }); }
-/** Repete uma seção; nula, a música volta a tocar inteira. Não começa a tocar sozinha. */
-export async function repeatSection(id: string | null): Promise<void> { if (inStudio()) await studioEngine().repeat(id); }
-/** Vai para o começo de uma seção. `repeat` liga ou desliga a repetição; sem ele, ela fica como está. */
-export async function toSection(id: string | null, repeat?: boolean): Promise<void> {
-  if (!inStudio() || !get().song.sections) return;
-  const engine = studioEngine();
-  if (repeat === false) await repeatSection(null);
-  if (id !== null && (repeat !== true || engine.only === id)) await visit(id);
-  if (id !== null && repeat) await repeatSection(id);
-}
 export function pause(): void { currentEngine()?.pause(); }
 export async function restart(): Promise<void> {
   if (!inStudio()) return;

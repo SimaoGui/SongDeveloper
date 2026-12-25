@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BPM_RANGE, DRUMS, HitSchema, INSTRUMENTS, KeySchema, MAX_PARTS, MAX_SECTION_BARS, MAX_SECTIONS, NoteSchema, type InstrumentId } from "./song.ts";
+import { BPM_RANGE, DRUMS, HitSchema, INSTRUMENTS, KeySchema, NoteSchema, type InstrumentId } from "./song.ts";
 import { TIMBRE_IDS, TIMBRES, timbresOf, type TimbreId } from "./timbres.ts";
 
 /**
@@ -14,10 +14,6 @@ export type Pattern = (typeof PATTERNS)[number];
 const partId = z.string().min(1).describe("Id of an existing part, exactly as listed in the song state.");
 const stepBeats = z.number().min(0.125).max(4);
 const repeatBars = z.union([z.literal(1), z.literal(2), z.literal(4)]);
-const sectionId = z.string().min(1).describe("Id of a section, exactly as listed in the song state.");
-const sectionName = z.string().min(1).max(40).describe("Short name in Brazilian Portuguese: Introdução, Verso, Refrão, Ponte, Final. Two sections may have the same name.");
-const sectionBars = z.number().int().min(1).max(MAX_SECTION_BARS).describe("Length in bars. Best as a multiple of loop_bars: the loop starts over until the section ends.");
-const playing = z.array(z.string().min(1)).max(MAX_PARTS).optional().describe("Ids of the parts that play in this section. Omit it when every part plays.");
 const REPEAT_HELP = "Repeat the phrase to fill the loop. Value: length of the phrase in bars. Use it when the person sang fewer bars than the loop has, unless they want the rest empty.";
 
 /** "piano: grand_piano (acoustic grand), bright_piano (...)". */
@@ -37,7 +33,6 @@ const TOOL_SPECS = {
       pattern: z.enum(PATTERNS).default("as_is").describe("Turn the notes into an arpeggio or block chords. as_is keeps the rhythm."),
       step_beats: stepBeats.default(0.5).describe("Length of each arpeggio step in beats: 0.5 = eighth note, 0.25 = sixteenth."),
       repeat_bars: repeatBars.optional().describe(REPEAT_HELP),
-      sections: z.array(sectionId).min(1).max(MAX_SECTIONS).optional().describe("The only sections where the part plays. Omit it for a part that plays in the whole song."),
     }),
   },
   replace_part_events: {
@@ -94,30 +89,7 @@ const TOOL_SPECS = {
       loop_bars: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional(),
     }),
   },
-  set_sections: {
-    description: "Write the whole song structure: the sections in the order they play, replacing the current ones. An empty list goes back to a single loop.",
-    schema: z.object({ sections: z.array(z.object({ name: sectionName, bars: sectionBars, parts: playing })).max(MAX_SECTIONS) }),
-  },
-  edit_section: {
-    description:
-      "Change one section and keep the others. add: name, bars and parts of a new section. update: only the fields that change. duplicate: a copy right after it. move and remove. position is its place in the song, 1 for the first; without it, add goes to the end.",
-    schema: z.object({
-      operation: z.enum(["add", "update", "duplicate", "move", "remove"]),
-      section_id: sectionId.optional().describe("Every operation except add needs it."),
-      name: sectionName.optional(),
-      bars: sectionBars.optional(),
-      parts: playing,
-      position: z.number().int().min(1).max(MAX_SECTIONS).optional(),
-    }),
-  },
-  place_part: {
-    description: "Choose the sections where an existing part plays. only: just these sections. also: these too. not: silent in these.",
-    schema: z.object({ part_id: partId, plays: z.enum(["only", "also", "not"]), sections: z.array(sectionId).min(1).max(MAX_SECTIONS) }),
-  },
-  transport: {
-    description: "Control playback. section_id goes to that section. repeat true keeps repeating it, false plays the whole song again.",
-    schema: z.object({ action: z.enum(["play", "pause", "restart"]), section_id: sectionId.optional(), repeat: z.boolean().optional() }),
-  },
+  transport: { description: "Control playback.", schema: z.object({ action: z.enum(["play", "pause", "restart"]) }) },
   history: { description: "Undo or redo the last change.", schema: z.object({ action: z.enum(["undo", "redo"]) }) },
   ask_user: {
     description:

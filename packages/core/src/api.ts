@@ -17,13 +17,7 @@ export const TurnRequestSchema = z.object({
   text: z.string().trim().min(1).max(2000).optional(),
   audio: z.object({ mimeType: z.enum(["audio/wav", "audio/webm", "audio/ogg"]), base64: z.string().min(1).max(14_000_000) }).optional(),
   capture: CaptureSchema.optional(),
-  context: z.object({
-    playing: z.boolean(), positionBeat: z.number().min(0), selectedPartId: z.string().optional(),
-    /** A seção em que a barra de tocar está. */
-    sectionId: z.string().optional(),
-    /** Ela está se repetindo, para a pessoa trabalhar só nela. */
-    repeating: z.boolean().optional(),
-  }),
+  context: z.object({ playing: z.boolean(), positionBeat: z.number().min(0), selectedPartId: z.string().optional() }),
 }).refine((r) => r.text || r.audio, "envie texto ou áudio");
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
@@ -32,11 +26,7 @@ export const CommandRequestSchema = z.object({ tool: z.string(), args: z.unknown
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
 
 /** POST /api/open: a música guardada em um WAV baixado do app entra no lugar da atual, e dá para desfazer. Responde SongView. */
-export const OpenRequestSchema = z.object({
-  song: SongSchema
-    .refine(({ parts }) => new Set(parts.map((p) => p.id)).size === parts.length, "há partes repetidas")
-    .refine(({ sections = [] }) => new Set(sections.map((s) => s.id)).size === sections.length, "há seções repetidas"),
-});
+export const OpenRequestSchema = z.object({ song: SongSchema.refine(({ parts }) => new Set(parts.map((p) => p.id)).size === parts.length, "há partes repetidas") });
 
 export interface ActionResult { tool: string; args: unknown; ok: boolean; message: string }
 export interface SongView {
@@ -52,10 +42,6 @@ export interface SongView {
 export interface TurnResponse extends SongView {
   actions: ActionResult[];
   transport?: "play" | "pause" | "restart";
-  /** Para que seção ir, junto com `transport`. */
-  section?: string;
-  /** Repetir só uma seção, ou voltar à música inteira. */
-  repeat?: boolean;
   question?: string;
   /**
    * A pessoa disse "assim", mas ainda não cantou. A tela guarda o pedido e o reenvia inteiro com o canto,

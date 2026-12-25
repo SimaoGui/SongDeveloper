@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { emptySong, SongSchema, startHistory, type Song, type SongHistory, type SongView } from "@songdev/core";
+import { emptySong, hasSections, PROJECT, SongSchema, startHistory, type Song, type SongHistory, type SongView } from "@songdev/core";
 import { describeError, type Log } from "./errors.ts";
 
 export interface StoreOptions { dir: string; log?: Log }
@@ -80,14 +80,24 @@ async function load(file: string, log: Log): Promise<Song> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptySong();
     throw error;
   }
+  let saved: unknown, song: Song;
   try {
-    return SongSchema.parse(JSON.parse(text));
+    saved = JSON.parse(text);
+    song = SongSchema.parse(saved);
   } catch {
     const aside = file.replace(/\.json$/, `.corrompida-${Date.now()}.json`);
     await rename(file, aside);
     log(`O arquivo da música estava corrompido. Guardei uma cópia em ${aside} e comecei uma música nova.`);
     return emptySong();
   }
+  if (hasSections(saved)) {
+    // Primeiro a cópia: a música atual fica só com o loop, e a próxima mudança apagaria a divisão.
+    const aside = file.replace(/\.json$/, `.com-secoes-${Date.now()}${PROJECT.extension}`);
+    await writeAtomic(aside, JSON.stringify({ app: PROJECT.app, song: saved }));
+    await writeAtomic(file, JSON.stringify(song, null, 2));
+    log(`A música tinha seções, e esta versão toca um loop só. Guardei a música com as seções em ${aside} e abri o loop dela.`);
+  }
+  return song;
 }
 
 /** Escreve ao lado e renomeia: quem lê nunca encontra um arquivo pela metade. */

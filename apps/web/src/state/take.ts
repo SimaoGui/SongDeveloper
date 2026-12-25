@@ -62,7 +62,7 @@ export function hearTake(): void {
   const { take } = get();
   if (!take || !engine) return;
   previewTake();
-  if (!engine.playing && !isEmptyCapture(take.capture)) void engine.play({ from: 0, rehearse: true });
+  if (!engine.playing && !isEmptyCapture(take.capture)) void engine.play({ from: 0 });
 }
 
 /** O botão Ouvir volta ao começo: quem clica quer ouvir agora, e não quando a volta chegar lá. */
@@ -71,7 +71,7 @@ export function replayTake(): void {
   const engine = currentEngine();
   if (!take || !engine || isEmptyCapture(take.capture)) return;
   previewTake();
-  if (take.listenTo === "voz") void playVoice(engine, take); else void engine.play({ from: 0, rehearse: true });
+  if (take.listenTo === "voz") void playVoice(engine, take); else void engine.play({ from: 0 });
 }
 export function silenceTake(): void { stopVoice(); pause(); }
 
@@ -148,12 +148,12 @@ export async function allSung(): Promise<void> {
 export async function placeTake(): Promise<void> {
   const { take } = get();
   if (!take || isEmptyCapture(take.capture)) return;
-  const { song, repeating } = useStudio.getState();
+  const { song } = useStudio.getState();
   const { capture, playAs: instrument } = take;
   const label = INSTRUMENT_LABELS[instrument], bars = phraseBars(take.heard.mode === "batida" ? capture.hits : capture.notes, loopBeats(song));
   const same = song.parts.filter((part) => part.instrument === instrument).length;
   const fixed = take.fit.help === "cantei" ? 0 : take.marks.filter((mark) => mark.changed).length;
-  const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}), ...(repeating ? { sections: [repeating] } : {}) };
+  const args = { name: same > 0 ? `${label} ${same + 1}` : label, instrument, events_from: "captured", ...(bars < song.loopBars ? { repeat_bars: bars } : {}) };
   await placeCapture(args, capture, `O que eu cantei como ${label}`, fixed === 0 ? "" : ` Acertei ${fixed} que ${fixed === 1 ? "saiu" : "saíram"} do tom.`, () => discardTake(true));
 }
 
