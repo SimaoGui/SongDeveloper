@@ -1,7 +1,7 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { commit, emptySong, undo, type Song } from "@songdev/core";
-import { describe, expect, it } from "vitest";
+import { commit, emptySong, PROJECT, undo, type Song } from "@songdev/core";
+import { describe, expect, it, vi } from "vitest";
 import { SongStore } from "../src/index.ts";
 import { bass, breakDisk, call, songWith, sung, temporaryDir } from "./helpers.ts";
 
@@ -46,6 +46,38 @@ describe("música salva", () => {
     const aside = files.find((f) => f.includes("corrompida"))!;
     expect(await readFile(join(dir, aside), "utf8")).toBe(content);
     expect(JSON.parse(await readFile(join(dir, "song.json"), "utf8")).bpm).toBe(99);
+  });
+
+  it("uma música com seções vira um loop, e a cópia dela guarda a divisão", async () => {
+    const dir = await temporaryDir();
+    const loop = songWith([bass()]);
+    const divided = { ...loop, sections: [{ id: "verso", name: "Verso", bars: 8, silent: ["baixo"] }, { id: "refrao", name: "Refrão", bars: 8, silent: [] }] };
+    await writeFile(join(dir, "song.json"), JSON.stringify(divided));
+    const logs: string[] = [];
+    const store = await SongStore.open({ dir, log: (m) => logs.push(m) });
+    expect(store.song).toEqual(loop);
+    expect(logs).toEqual([expect.stringContaining("Guardei a música com as seções em")]);
+    const copies = async () => (await readdir(dir)).filter((f) => f !== "song.json");
+    const [copy] = await copies();
+    expect(copy).toMatch(/^song\.com-secoes-\d+\.songdev$/);
+    // É um projeto: a versão com seções abre de volta pelo botão Abrir.
+    expect(JSON.parse(await readFile(join(dir, copy!), "utf8"))).toEqual({ app: PROJECT.app, song: divided });
+    await set(store, { ...loop, bpm: 99 });
+    expect((await SongStore.open({ dir, log: (m) => logs.push(m) })).song).toEqual({ ...loop, bpm: 99 });
+    expect(await copies()).toEqual([copy]);
+    expect(logs).toHaveLength(1);
+  });
+
+  it("se a cópia das seções não puder ser gravada, a música original fica como estava", async () => {
+    const dir = await temporaryDir();
+    const divided = JSON.stringify({ ...emptySong(), sections: [{ id: "verso", name: "Verso", bars: 8, silent: [] }] });
+    await writeFile(join(dir, "song.json"), divided);
+    const now = vi.spyOn(Date, "now").mockReturnValue(7);
+    // Uma pasta com o nome da cópia impede a gravação, em qualquer sistema.
+    await mkdir(join(dir, "song.com-secoes-7.songdev", "ocupada"), { recursive: true });
+    await expect(SongStore.open({ dir, log: () => {} })).rejects.toThrow();
+    now.mockRestore();
+    expect(await readFile(join(dir, "song.json"), "utf8")).toBe(divided);
   });
 
   it("grava sempre a última versão quando há muitas mudanças juntas", async () => {

@@ -13,7 +13,7 @@ export async function playVoice(engine: Engine, { recording, heard, fit }: SungT
   const { ctx } = engine;
   const source = ctx.createBufferSource(), gain = ctx.createGain();
   const mine = playing = { source, gain };
-  await engine.play({ from: 0, rehearse: true });
+  await engine.play({ from: 0 });
   const zero = engine.timeOf(0);
   if (playing !== mine || zero === null) return;
   const { samples, sampleRate } = heard.clean ?? recording;

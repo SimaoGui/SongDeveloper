@@ -1,6 +1,5 @@
-import { emptySong, type Song } from "@songdev/core";
 import { describe, expect, it } from "vitest";
-import { loopContent, sameTurn, Timeline, type ScheduledEvent } from "../src/audio/timeline.ts";
+import { loopContent, Timeline, type ScheduledEvent } from "../src/audio/timeline.ts";
 import { hit, note, part, threeParts } from "./songs.ts";
 
 /** Avança como o motor faz: passos irregulares e horizonte de 150 ms. */
@@ -96,7 +95,7 @@ describe("loop", () => {
     });
     expect(events.filter((e) => e.partId === "teclado" && e.startBeat === 0).map((e) => e.time)).toEqual([0, 2, 10, 18]);
     expect(events.filter((e) => e.partId === "bateria").at(-1)!.time).toBeLessThan(10.5);
-    expect(timeline.positionAt(19)).toMatchObject({ beat: 2, loopBeats: 16, pass: 3 });
+    expect(timeline.positionAt(19)).toEqual({ beat: 2, loopBeats: 16, pass: 3 });
   });
 
   it("ao encurtar o loop, vira no próximo múltiplo do tamanho novo, sem notas do trecho que saiu", () => {
@@ -137,10 +136,10 @@ describe("loop", () => {
   });
 
   it("sabe onde o loop estava muito tempo atrás", () => {
-    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, { ...loopContent({ ...emptySong(), loopBars: 1 }), lanes: new Map() });
+    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, { beats: 4, lanes: new Map() });
     for (let now = 0; now < 90; now += 0.05) timeline.advance(now);
-    expect(timeline.positionAt(1.25)).toMatchObject({ beat: 2.5, loopBeats: 4, pass: 0 });
-    expect(timeline.positionAt(20.5)).toMatchObject({ beat: 1, loopBeats: 4, pass: 10 });
+    expect(timeline.positionAt(1.25)).toEqual({ beat: 2.5, loopBeats: 4, pass: 0 });
+    expect(timeline.positionAt(20.5)).toEqual({ beat: 1, loopBeats: 4, pass: 10 });
   });
   it("depois de uma travada, volta na posição certa sem tocar tudo de uma vez", () => {
     const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(threeParts()));
@@ -149,82 +148,5 @@ describe("loop", () => {
     expect(events.length).toBeLessThanOrEqual(3);
     expect(events.every((e) => e.time >= 29.94)).toBe(true);
     expect(timeline.positionAt(30).beat).toBeCloseTo(60 % 16, 9);
-  });
-});
-
-describe("seções", () => {
-  /** 120 BPM: uma batida por meio segundo, e cada compasso dura dois segundos. */
-  const base: Song = {
-    ...emptySong(), bpm: 120, loopBars: 2, parts: [
-      part("piano", { id: "piano", notes: [note("C4", 0, 1), note("E4", 4, 2), note("G4", 6, 2)] }),
-      part("voices", { id: "coral", notes: [note("A3", 0, 8)] }),
-    ],
-    sections: [{ id: "verso", name: "Verso", bars: 3, silent: ["coral"] }, { id: "refrao", name: "Refrão", bars: 2, silent: [] }],
-  };
-  const starts = (events: readonly ScheduledEvent[], id: string) => events.filter((e) => e.partId === id).map((e) => [e.time, e.midi]);
-
-  it("cada parte toca só nas seções dela, e a música recomeça depois da última", () => {
-    const events = run(new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(base)), 0, 19.8);
-    // Verso: compassos 1 a 3 (0 a 6 s). Refrão: 4 e 5 (6 a 10 s). Depois, tudo de novo.
-    expect(starts(events, "piano")).toEqual([0, 10].flatMap((from) => [[0, 60], [2, 64], [3, 67], [4, 60], [6, 60], [8, 64], [9, 67]].map(([at, midi]) => [from + at!, midi])));
-    expect(starts(events, "coral")).toEqual([[6, 57], [16, 57]]);
-  });
-  it("sabe em que seção e em que volta está", () => {
-    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(base));
-    for (let now = 0; now < 12; now += 0.05) timeline.advance(now);
-    expect(timeline.positionAt(5)).toMatchObject({ beat: 2, loopBeats: 4, turn: { section: "verso", nth: 1, start: 8 } });
-    expect(timeline.positionAt(7)).toMatchObject({ beat: 2, turn: { section: "refrao", nth: 0, start: 12 } });
-    expect(timeline.positionAt(11)).toMatchObject({ beat: 2, turn: { section: "verso", nth: 0, start: 0 } });
-    // Um pouco além do que já foi agendado.
-    expect(timeline.positionAt(17)).toMatchObject({ beat: 2, turn: { section: "refrao" } });
-  });
-  it("uma nota que passaria do fim da seção acaba com ela", () => {
-    const song = { ...base, sections: [{ id: "a", name: "A", bars: 1, silent: [] }, { id: "b", name: "B", bars: 1, silent: ["coral"] }] };
-    const events = run(new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(song)), 0, 3.8);
-    expect(events.filter((e) => e.partId === "coral").map((e) => [e.time, e.seconds])).toEqual([[0, 2]]);
-  });
-  it("começa em qualquer volta, no meio de uma nota se for o caso", () => {
-    const content = loopContent(base), chorus = content.turns.find((t) => t.section === "refrao");
-    const events = run(new Timeline({ time: 0, beat: 2, bpm: 120 }, content, chorus), 0, 2.5);
-    expect(starts(events, "coral")).toEqual([[0, 57]]);
-    expect(starts(events, "piano")).toEqual([[1, 64], [2, 67]]);
-  });
-
-  it("repete uma seção só, e o ensaio completa o loop dela", () => {
-    const chorus = run(new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(base, { section: "refrao" })), 0, 11.8);
-    expect(starts(chorus, "coral").map(([time]) => time)).toEqual([0, 4, 8]);
-    expect(loopContent(base, { section: "verso" }).turns.map((t) => t.beats)).toEqual([8, 4]);
-    expect(loopContent(base, { section: "verso", whole: true }).turns).toMatchObject([{ beats: 8, section: "verso", silent: ["coral"] }]);
-    expect(loopContent(base, { section: "sumiu" }).turns).toHaveLength(3);
-  });
-  it("quem entra ou sai da seção que está tocando muda já; o resto espera a volta", () => {
-    const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(base));
-    let changed = false;
-    const events = run(timeline, 0, 9.8, (now) => {
-      if (changed || now < 1) return;
-      changed = true;
-      timeline.queue(loopContent({ ...base, sections: [{ ...base.sections![0]!, silent: ["piano", "coral"] }, base.sections![1]!] }));
-    });
-    expect(starts(events, "piano")).toEqual([[0, 60], [6, 60], [8, 64], [9, 67]]);
-  });
-  it("segue da mesma seção quando a música muda em volta dela", () => {
-    const [verse, chorus] = base.sections!, bridge = { id: "ponte", name: "Ponte", bars: 2, silent: ["piano", "coral"] };
-    const at = (change: Song["sections"]) => {
-      const timeline = new Timeline({ time: 0, beat: 0, bpm: 120 }, loopContent(base));
-      let done = false;
-      run(timeline, 0, 12, (now) => { if (!done && now > 7) { done = true; timeline.queue(loopContent({ ...base, sections: change })); } });
-      return timeline.positionAt(11).turn.section;
-    };
-    expect(at([bridge, verse!, chorus!]), "entrou uma antes").toBe("ponte");
-    expect(at([verse!, chorus!, bridge]), "entrou uma depois").toBe("ponte");
-    expect(at([verse!, bridge]), "a que tocava saiu").toBe("ponte");
-    expect(at(undefined), "a música voltou a ser um loop").toBeNull();
-  });
-  it("acha a volta certa depois de uma mudança", () => {
-    const { turns } = loopContent(base);
-    expect(sameTurn(turns, { section: "verso", nth: 1, start: 8 })).toEqual({ index: 1, exact: true });
-    expect(sameTurn(turns, { section: "verso", nth: 5, start: 40 })).toEqual({ index: 1, exact: false });
-    expect(sameTurn(turns, { section: "sumiu", nth: 0, start: 13 })).toEqual({ index: 2, exact: false });
-    expect(sameTurn(turns, { section: null, nth: 0, start: 0 })).toEqual({ index: 0, exact: false });
   });
 });

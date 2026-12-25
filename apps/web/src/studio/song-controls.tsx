@@ -4,7 +4,7 @@ import { command, useStudio } from "../state/studio.ts";
 import { Icon } from "../ui/icons.tsx";
 import { ALL_KEYS, shortKey } from "../ui/instruments.ts";
 import { NumberField } from "../ui/NumberField.tsx";
-import { downloadWav } from "./download.ts";
+import { downloadLoop } from "./download.ts";
 
 interface Props { disabled?: boolean; className?: string }
 
@@ -38,7 +38,7 @@ export function SongKey({ disabled = false, className = "" }: Props) {
 
 export function useDownload(): { rendering: boolean; download: () => Promise<void> } {
   const [rendering, setRendering] = useState(false);
-  const download = async () => { setRendering(true); await downloadWav(); setRendering(false); };
+  const download = async () => { setRendering(true); await downloadLoop(); setRendering(false); };
   return { rendering, download };
 }
 

@@ -1,9 +1,8 @@
-import { OpenRequestSchema } from "@songdev/core";
+import { hasSections, OpenRequestSchema, PROJECT } from "@songdev/core";
 import { useEffect, useState } from "react";
 import { songInside } from "../audio/wav.ts";
 import { openSong, showNotice, useStudio } from "../state/studio.ts";
 import { confirmFirst } from "../ui/Confirm.tsx";
-import { PROJECT } from "./download.ts";
 
 /** O que há em um arquivo: a música, ainda sem conferir, ou por que ela não está lá. */
 export async function songIn(file: Blob): Promise<{ song: unknown } | "só som" | "outro"> {
@@ -25,7 +24,8 @@ export async function openFile(file: File): Promise<void> {
   const checked = OpenRequestSchema.safeParse(found);
   if (!checked.success) return showNotice(`Não consegui ler a música de “${file.name}”. Ele pode ter saído de uma versão mais nova do app; atualize e tente de novo.`);
   if (useStudio.getState().song.parts.length > 0 && !(await confirmFirst(`Abrir “${file.name}” troca a música que está na tela. Para voltar a ela, use Desfazer.`, "Abrir"))) return;
-  await openSong(checked.data.song, file.name);
+  const opened = await openSong(checked.data.song, file.name);
+  if (opened && hasSections(found.song)) showNotice(`“${file.name}” tem seções, como verso e refrão, e esta versão toca um loop só. Guarde esse arquivo: a divisão só continua nele.`);
 }
 const when = (date: Date): string => `em ${date.toLocaleDateString("pt-BR")} às ${date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
 

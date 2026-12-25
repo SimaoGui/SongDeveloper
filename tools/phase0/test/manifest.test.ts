@@ -54,14 +54,12 @@ describe("roteiro", () => {
 });
 
 describe("pedidos", () => {
-  // As frases foram escritas antes das seções, e mudar a ordem delas perderia as gravações.
-  const tools = new Set(TOOL_NAMES.filter((name) => !["set_sections", "edit_section", "place_part"].includes(name)));
-  it("cobre as 10 funções que não são de seções, com frases diferentes", () => {
-    expect(new Set(requests.flatMap((r) => r.accept.flatMap(callsOf).map((a) => a.tool)))).toEqual(tools);
+  it("cobre as 10 funções, com frases diferentes", () => {
+    expect(new Set(requests.flatMap((r) => r.accept.flatMap(callsOf).map((a) => a.tool)))).toEqual(new Set(TOOL_NAMES));
     expect(new Set(requests.map((r) => r.phrase)).size).toBe(40);
     expect(requests.filter((r) => r.accept.length > 1).length).toBeGreaterThanOrEqual(5);
     // As 10 funções também aparecem sozinhas: um pedido duplo errado não diz qual das duas falhou.
-    expect(new Set(requests.filter((r) => r.accept.every((a) => callsOf(a).length === 1)).flatMap((r) => r.accept.flatMap(callsOf).map((a) => a.tool)))).toEqual(tools);
+    expect(new Set(requests.filter((r) => r.accept.every((a) => callsOf(a).length === 1)).flatMap((r) => r.accept.flatMap(callsOf).map((a) => a.tool)))).toEqual(new Set(TOOL_NAMES));
     expect(requests.filter((r) => r.accept.some((a) => callsOf(a).length > 1)).map((r) => r.id)).toEqual(["pedido-01", "pedido-14", "pedido-24", "pedido-35"]);
   });
   it.each(requests.map((r) => [r.id, r.phrase, r] as const))("%s: %s", (_id, _phrase, r) => {
